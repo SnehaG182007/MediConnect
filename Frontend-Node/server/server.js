@@ -2396,11 +2396,12 @@ Provide a helpful receptionist response in the selected language.
 // START SERVER
 // ============================================================
 
-app.listen(PORT, () => {
+const HOST = process.env.HOST || '0.0.0.0';
+
+app.listen(PORT, HOST, () => {
   console.log('==========================================');
-  console.log('MediConnect AI Node.js backend running');
-  console.log(`Port: ${PORT}`);
-  console.log(`Flask API: ${FLASK_API_BASE_URL}`);
+  console.log('MediConnect Node.js backend running');
+  console.log(`Listening on: http://${HOST}:${PORT}`);
   console.log('==========================================');
 });
 
