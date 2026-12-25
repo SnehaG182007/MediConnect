@@ -202,7 +202,7 @@ function PatientDashboard({
         },
       });
 
-      let data = {};
+      let data;
       try {
         data = await response.json();
       } catch {
@@ -303,15 +303,7 @@ function PatientDashboard({
 
   // Load doctors when department changes
   useEffect(() => {
-    if (!department) {
-      setDoctors([]);
-      setDoctorName("");
-      return;
-    }
-
-    if (editingAppointment) {
-      setDoctors([editingAppointment.doctor_name]);
-      setDoctorName(editingAppointment.doctor_name);
+    if (!department || editingAppointment) {
       return;
     }
 
@@ -339,18 +331,12 @@ function PatientDashboard({
   // Load real slot availability
   useEffect(() => {
     if (!department || !doctorName || !appointmentDate) {
-      setAvailableSlots([]);
-      setBookedSlots([]);
-      setAppointmentTime("");
       return;
     }
 
     let cancelled = false;
     const loadAvailability = async () => {
       setSlotsLoading(true);
-      setAvailableSlots([]);
-      setBookedSlots([]);
-      setAppointmentTime("");
       try {
         const params = new URLSearchParams({
           department,
@@ -418,9 +404,12 @@ function PatientDashboard({
   const openReschedule = (appointment) => {
     setEditingAppointment(appointment);
     setDepartment(appointment.department);
+    setDoctors([appointment.doctor_name]);
     setDoctorName(appointment.doctor_name);
     setAppointmentDate("");
     setAppointmentTime("");
+    setAvailableSlots([]);
+    setBookedSlots([]);
     setReviewingBooking(false);
     setConfirmedBooking(null);
     setMessage("");
@@ -1196,7 +1185,12 @@ function PatientDashboard({
                                 id="manual-dept"
                                 value={department}
                                 onChange={(e) => {
-                                  setDepartment(e.target.value);
+                                  const nextDept = e.target.value;
+                                  setDepartment(nextDept);
+                                  setDoctors([]);
+                                  setDoctorName("");
+                                  setAvailableSlots([]);
+                                  setBookedSlots([]);
                                   setAppointmentTime("");
                                 }}
                                 required
@@ -1240,7 +1234,12 @@ function PatientDashboard({
                               type="date"
                               value={appointmentDate}
                               min={today}
-                              onChange={(e) => setAppointmentDate(e.target.value)}
+                              onChange={(e) => {
+                                setAppointmentDate(e.target.value);
+                                setAvailableSlots([]);
+                                setBookedSlots([]);
+                                setAppointmentTime("");
+                              }}
                               required
                             />
                           </div>

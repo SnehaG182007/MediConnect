@@ -24,7 +24,7 @@ export async function apiJson(path, options = {}) {
     },
   });
 
-  let data = {};
+  let data;
   try {
     data = await response.json();
   } catch {

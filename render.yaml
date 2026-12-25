@@ -1,0 +1,48 @@
+# Render Blueprint for MediConnect AI (Backend Services)
+# Note: Frontend (Frontend-Node/) is configured for Vercel via Frontend-Node/vercel.json.
+# Note: Render persistent disks require a paid instance plan (e.g., Starter).
+# Single Gunicorn worker (--workers 1 --threads 8) is intentional so SQLite writes
+# and the in-memory demo OTP lock stay consistent inside one process.
+services:
+  - type: web
+    name: mediconnect-flask
+    runtime: python
+    rootDir: Flask-Backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn wsgi:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 60
+    healthCheckPath: /api/health
+    disk:
+      name: mediconnect-sqlite
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: FLASK_ENV
+        value: production
+      - key: DATABASE_PATH
+        value: /var/data/mediconnect.db
+      - key: AUTH_SECRET_KEY
+        generateValue: true
+      - key: INTERNAL_API_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false
+
+  - type: web
+    name: mediconnect-node
+    runtime: node
+    rootDir: Frontend-Node/server
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: FLASK_API_BASE_URL
+        sync: false
+      - key: INTERNAL_API_KEY
+        fromService:
+          type: web
+          name: mediconnect-flask
+          envVarKey: INTERNAL_API_KEY
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false

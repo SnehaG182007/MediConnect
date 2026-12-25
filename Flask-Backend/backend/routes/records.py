@@ -1,5 +1,6 @@
 
 from flask import Blueprint, request, jsonify
+from auth_utils import internal_or_roles_required
 from database import get_db_connection, log_action
 
 records_bp = Blueprint("records", __name__)

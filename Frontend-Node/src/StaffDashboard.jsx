@@ -1,7 +1,9 @@
-
 import { useCallback, useEffect, useState } from "react";
+import { apiUrl } from "./api.js";
+import { BrandMark, LogoutIcon, RefreshIcon } from "./icons.jsx";
+import "./DashboardShell.css";
 
-const API = "http://127.0.0.1:5001/api/hospital/api";
+const API = "/api/hospital/api";
 
 const sections = [
   "Overview",
@@ -14,9 +16,9 @@ const sections = [
 
 const descriptions = {
   Patients: "View registered patients assigned to your department.",
-  Appointments: "View department appointments.",
-  "Check-in": "Mark patients as arrived for their appointments.",
-  Queue: "Monitor patients waiting for service.",
+  Appointments: "View today's department appointments.",
+  "Check-in": "Mark arrived patients and add them to the live queue.",
+  Queue: "Monitor and update waiting patients in real time.",
 };
 
 const queueStatuses = [
@@ -26,6 +28,17 @@ const queueStatuses = [
   "Completed",
   "Cancelled",
 ];
+
+function badgeClass(status = "") {
+  const s = String(status).toLowerCase();
+  if (s === "cancelled") return "mc-badge mc-badge-danger";
+  if (s === "completed") return "mc-badge mc-badge-success";
+  if (s === "in service" || s === "called" || s === "confirmed") {
+    return "mc-badge mc-badge-info";
+  }
+  if (s === "waiting") return "mc-badge mc-badge-warning";
+  return "mc-badge mc-badge-teal";
+}
 
 function StaffDashboard({ user, token, onLogout }) {
   const [section, setSection] = useState("Overview");
@@ -42,24 +55,37 @@ function StaffDashboard({ user, token, onLogout }) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const request = useCallback(async (path, options = {}) => {
-    const response = await fetch(`${API}${path}`, {
-      ...options,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        ...options.headers,
-      },
-    });
+  const request = useCallback(
+    async (path, options = {}) => {
+      const response = await fetch(apiUrl(`${API}${path}`), {
+        ...options,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          ...(options.headers || {}),
+        },
+      });
 
-    const data = await response.json();
+      let data;
+      try {
+        data = await response.json();
+      } catch {
+        data = {};
+      }
 
-    if (!response.ok || data.success === false) {
-      throw new Error(data.error || data.message || "Request failed.");
-    }
+      if (response.status === 401) {
+        onLogout();
+        throw new Error("Session expired. Please sign in again.");
+      }
 
-    return data;
-  }, [token]);
+      if (!response.ok || data.success === false) {
+        throw new Error(data.error || data.message || "Request failed.");
+      }
+
+      return data;
+    },
+    [onLogout, token]
+  );
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -85,7 +111,10 @@ function StaffDashboard({ user, token, onLogout }) {
   }, [request]);
 
   useEffect(() => {
-    loadDashboard();
+    const timer = setTimeout(() => {
+      loadDashboard();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [loadDashboard]);
 
   const checkIn = async (appointmentId) => {
@@ -101,7 +130,10 @@ function StaffDashboard({ user, token, onLogout }) {
         }),
       });
 
-      setMessage(data.message || "Patient checked in successfully.");
+      setMessage(
+        data.message ||
+          `Patient checked in (Queue #${data.queue_number}).`
+      );
       await loadDashboard();
     } catch (err) {
       setError(err.message || "Check-in failed.");
@@ -130,27 +162,31 @@ function StaffDashboard({ user, token, onLogout }) {
     }
   };
 
-  const panelStyle = styles.panel;
+  const checkedInAppointmentIds = new Set(
+    dashboard.queue.map((entry) => Number(entry.appointment_id))
+  );
 
   const renderPatients = () => (
-    <div style={panelStyle}>
+    <div className="mc-panel">
       <h3>Department Patients</h3>
       {dashboard.patients.length === 0 ? (
-        <p>No patients found.</p>
+        <p className="mc-empty">No patients found in your department.</p>
       ) : (
-        <div style={styles.tableWrap}>
-          <table style={styles.table}>
+        <div className="mc-table-wrap">
+          <table className="mc-table">
             <thead>
               <tr>
-                <th style={styles.th}>Patient ID</th>
-                <th style={styles.th}>Patient Name</th>
+                <th>Patient ID</th>
+                <th>Patient Name</th>
               </tr>
             </thead>
             <tbody>
               {dashboard.patients.map((patient) => (
                 <tr key={patient.id}>
-                  <td style={styles.td}>{patient.id}</td>
-                  <td style={styles.td}>{patient.name}</td>
+                  <td>#{patient.id}</td>
+                  <td>
+                    <strong>{patient.name}</strong>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -161,54 +197,66 @@ function StaffDashboard({ user, token, onLogout }) {
   );
 
   const renderAppointments = (showCheckIn = false) => (
-    <div style={panelStyle}>
+    <div className="mc-panel">
       <h3>{showCheckIn ? "Patient Check-in" : "Department Appointments"}</h3>
 
       {dashboard.appointments.length === 0 ? (
-        <p>No appointments found for today.</p>
+        <p className="mc-empty">No appointments scheduled for today.</p>
       ) : (
-        <div style={styles.tableWrap}>
-          <table style={styles.table}>
+        <div className="mc-table-wrap">
+          <table className="mc-table">
             <thead>
               <tr>
-                <th style={styles.th}>Appointment ID</th>
-                <th style={styles.th}>Patient</th>
-                <th style={styles.th}>Doctor</th>
-                <th style={styles.th}>Time</th>
-                <th style={styles.th}>Status</th>
-                {showCheckIn && <th style={styles.th}>Action</th>}
+                <th>ID</th>
+                <th>Patient</th>
+                <th>Doctor</th>
+                <th>Time</th>
+                <th>Status</th>
+                {showCheckIn && <th>Action</th>}
               </tr>
             </thead>
             <tbody>
-              {dashboard.appointments.map((appointment) => (
-                <tr key={appointment.id}>
-                  <td style={styles.td}>{appointment.id}</td>
-                  <td style={styles.td}>
-                    {appointment.patient_name ||
-                      appointment.name ||
-                      `Patient #${appointment.patient_id}`}
-                  </td>
-                  <td style={styles.td}>{appointment.doctor_name || "-"}</td>
-                  <td style={styles.td}>
-                    {appointment.appointment_time || "-"}
-                  </td>
-                  <td style={styles.td}>{appointment.status || "-"}</td>
-                  {showCheckIn && (
-                    <td style={styles.td}>
-                      <button
-                        style={styles.actionButton}
-                        disabled={
-                          busy ||
-                          ["Cancelled", "Completed"].includes(appointment.status)
-                        }
-                        onClick={() => checkIn(appointment.id)}
-                      >
-                        Check in
-                      </button>
+              {dashboard.appointments.map((appointment) => {
+                const alreadyCheckedIn = checkedInAppointmentIds.has(
+                  Number(appointment.id)
+                );
+                const disabled =
+                  busy ||
+                  alreadyCheckedIn ||
+                  ["Cancelled", "Completed"].includes(appointment.status);
+
+                return (
+                  <tr key={appointment.id}>
+                    <td>#{appointment.id}</td>
+                    <td>
+                      <strong>
+                        {appointment.patient_name ||
+                          appointment.name ||
+                          `Patient #${appointment.patient_id}`}
+                      </strong>
                     </td>
-                  )}
-                </tr>
-              ))}
+                    <td>{appointment.doctor_name || "-"}</td>
+                    <td>{appointment.appointment_time || "-"}</td>
+                    <td>
+                      <span className={badgeClass(appointment.status)}>
+                        {appointment.status || "-"}
+                      </span>
+                    </td>
+                    {showCheckIn && (
+                      <td>
+                        <button
+                          type="button"
+                          className="mc-btn-teal"
+                          disabled={disabled}
+                          onClick={() => checkIn(appointment.id)}
+                        >
+                          {alreadyCheckedIn ? "Checked In" : "Check In"}
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -217,31 +265,46 @@ function StaffDashboard({ user, token, onLogout }) {
   );
 
   const renderQueue = () => (
-    <div style={panelStyle}>
+    <div className="mc-panel">
       <h3>Department Queue</h3>
 
       {dashboard.queue.length === 0 ? (
-        <p>No patients currently in the queue.</p>
+        <p className="mc-empty">No patients currently in the queue.</p>
       ) : (
-        <div style={styles.tableWrap}>
-          <table style={styles.table}>
+        <div className="mc-table-wrap">
+          <table className="mc-table">
             <thead>
               <tr>
-                <th style={styles.th}>Queue No.</th>
-                <th style={styles.th}>Patient ID</th>
-                <th style={styles.th}>Status</th>
-                <th style={styles.th}>Update Status</th>
+                <th>Queue No.</th>
+                <th>Patient</th>
+                <th>Appointment</th>
+                <th>Status</th>
+                <th>Update Status</th>
               </tr>
             </thead>
             <tbody>
               {dashboard.queue.map((entry) => (
                 <tr key={entry.id}>
-                  <td style={styles.td}>{entry.queue_number}</td>
-                  <td style={styles.td}>{entry.patient_id}</td>
-                  <td style={styles.td}>{entry.status}</td>
-                  <td style={styles.td}>
+                  <td>
+                    <strong>#{entry.queue_number}</strong>
+                  </td>
+                  <td>
+                    {entry.patient_name
+                      ? `${entry.patient_name} (#${entry.patient_id})`
+                      : `Patient #${entry.patient_id}`}
+                  </td>
+                  <td>
+                    {entry.appointment_id ? `#${entry.appointment_id}` : "Walk-in"}
+                  </td>
+                  <td>
+                    <span className={badgeClass(entry.status)}>
+                      {entry.status}
+                    </span>
+                  </td>
+                  <td>
                     <select
-                      style={styles.select}
+                      className="mc-select"
+                      aria-label={`Update queue status for queue number ${entry.queue_number}`}
                       value={entry.status}
                       disabled={busy}
                       onChange={(e) =>
@@ -265,73 +328,89 @@ function StaffDashboard({ user, token, onLogout }) {
   );
 
   return (
-    <div style={styles.page}>
-      <header style={styles.header}>
-        <div>
-          <h1 style={{ margin: 0 }}>MediConnect AI</h1>
-          <p style={{ margin: "6px 0 0" }}>Staff Portal</p>
+    <div className="mc-portal">
+      <header className="mc-portal-header">
+        <div className="mc-portal-brand">
+          <div className="mc-portal-brand-mark">
+            <BrandMark size={20} />
+          </div>
+          <div>
+            <h1>MediConnect AI</h1>
+            <p>Doctor / Staff Portal</p>
+          </div>
         </div>
 
-        <button style={styles.button} onClick={onLogout}>
-          Logout
-        </button>
+        <div className="mc-portal-header-actions">
+          <button
+            type="button"
+            className="mc-btn-ghost"
+            onClick={loadDashboard}
+            disabled={loading || busy}
+          >
+            <RefreshIcon size={15} />
+            <span>Refresh</span>
+          </button>
+          <button type="button" className="mc-btn-teal" onClick={onLogout}>
+            <LogoutIcon size={15} />
+            <span>Logout</span>
+          </button>
+        </div>
       </header>
 
-      <main style={styles.main}>
-        <nav style={styles.nav}>
+      <main className="mc-portal-main">
+        <nav className="mc-portal-tabs" aria-label="Staff dashboard sections">
           {sections.map((item) => (
             <button
               key={item}
+              type="button"
               onClick={() => setSection(item)}
-              style={{
-                ...styles.navButton,
-                ...(section === item ? styles.selected : {}),
-              }}
+              className={`mc-portal-tab ${section === item ? "active" : ""}`}
             >
               {item}
             </button>
           ))}
         </nav>
 
-        <div style={styles.headingRow}>
+        <div className="mc-portal-heading">
           <div>
-            <h2 style={{ marginBottom: 5 }}>{section}</h2>
-            <p style={{ margin: 0, color: "#607878" }}>
+            <h2>{section}</h2>
+            <p>
               {dashboard.department || user.department || "Staff Department"}
-              {dashboard.date ? ` • ${dashboard.date}` : ""}
+              {dashboard.date ? ` · ${dashboard.date}` : ""}
             </p>
           </div>
-
-          <button
-            style={styles.refreshButton}
-            onClick={loadDashboard}
-            disabled={loading || busy}
-          >
-            Refresh
-          </button>
         </div>
 
-        {error && <div style={styles.error}>{error}</div>}
-        {message && <div style={styles.success}>{message}</div>}
+        {error && (
+          <div className="mc-alert mc-alert-error" role="alert">
+            {error}
+          </div>
+        )}
+        {message && (
+          <div className="mc-alert mc-alert-success" role="status">
+            {message}
+          </div>
+        )}
 
         {loading ? (
-          <div style={panelStyle}>Loading dashboard...</div>
+          <div className="mc-panel">Loading staff dashboard...</div>
         ) : (
-          <>
+          <div className="mc-animate-in">
             {section === "Overview" && (
               <>
-                <div style={panelStyle}>
-                  <h3>
-                    Welcome, {user.display_name || user.username}
-                  </h3>
-                  <p>
-                    Department:{" "}
+                <div className="mc-panel">
+                  <h3>Welcome, {user.display_name || user.username}</h3>
+                  <p style={{ margin: "0 0 6px", color: "var(--mc-text-muted)" }}>
+                    <strong>Department:</strong>{" "}
                     {dashboard.department || user.department || "Not assigned"}
                   </p>
-                  <p>Doctor: {user.doctor_name || "Not assigned"}</p>
+                  <p style={{ margin: 0, color: "var(--mc-text-muted)" }}>
+                    <strong>Assigned Doctor:</strong>{" "}
+                    {user.doctor_name || "Department-wide"}
+                  </p>
                 </div>
 
-                <div style={styles.grid}>
+                <div className="mc-stat-grid">
                   {[
                     {
                       name: "Patients",
@@ -344,25 +423,28 @@ function StaffDashboard({ user, token, onLogout }) {
                     {
                       name: "Check-in",
                       count: dashboard.appointments.filter(
-                        (a) => !["Cancelled", "Completed"].includes(a.status)
+                        (a) =>
+                          !["Cancelled", "Completed"].includes(a.status) &&
+                          !checkedInAppointmentIds.has(Number(a.id))
                       ).length,
                     },
                     {
                       name: "Queue",
                       count: dashboard.queue.filter((entry) => {
-                        const status = (entry.status || "").trim().toLowerCase();
-                        return status !== "completed" && status !== "cancelled";
+                        const s = (entry.status || "").trim().toLowerCase();
+                        return s !== "completed" && s !== "cancelled";
                       }).length,
                     },
                   ].map((item) => (
                     <button
                       key={item.name}
-                      style={styles.card}
+                      type="button"
+                      className="mc-stat-card"
                       onClick={() => setSection(item.name)}
                     >
-                      <strong>{item.name}</strong>
-                      <h2 style={styles.count}>{item.count}</h2>
-                      <p>{descriptions[item.name]}</p>
+                      <span>{item.name}</span>
+                      <strong>{item.count}</strong>
+                      <small>{descriptions[item.name]}</small>
                     </button>
                   ))}
                 </div>
@@ -370,174 +452,58 @@ function StaffDashboard({ user, token, onLogout }) {
             )}
 
             {section === "Patients" && renderPatients()}
-
-            {section === "Appointments" && renderAppointments()}
-
+            {section === "Appointments" && renderAppointments(false)}
             {section === "Check-in" && renderAppointments(true)}
-
             {section === "Queue" && renderQueue()}
 
             {section === "Profile" && (
-              <div style={panelStyle}>
+              <div className="mc-panel">
                 <h3>Staff Profile</h3>
-                <p>Name: {user.display_name || user.username}</p>
-                <p>Staff ID: {user.id}</p>
-                <p>Username: {user.username}</p>
-                <p>Role: {user.role}</p>
-                <p>Department: {user.department || "Not assigned"}</p>
-                <p>Doctor: {user.doctor_name || "Not assigned"}</p>
+                <div className="mc-card-grid">
+                  <div className="mc-sub-card">
+                    <h4>Name</h4>
+                    <p style={{ margin: 0 }}>
+                      {user.display_name || user.username}
+                    </p>
+                  </div>
+                  <div className="mc-sub-card">
+                    <h4>Staff ID</h4>
+                    <p style={{ margin: 0 }}>#{user.id}</p>
+                  </div>
+                  <div className="mc-sub-card">
+                    <h4>Username</h4>
+                    <p style={{ margin: 0 }}>{user.username}</p>
+                  </div>
+                  <div className="mc-sub-card">
+                    <h4>Role</h4>
+                    <p style={{ margin: 0, textTransform: "capitalize" }}>
+                      {user.role}
+                    </p>
+                  </div>
+                  <div className="mc-sub-card">
+                    <h4>Department</h4>
+                    <p style={{ margin: 0 }}>
+                      {user.department || "Not assigned"}
+                    </p>
+                  </div>
+                  <div className="mc-sub-card">
+                    <h4>Assigned Doctor</h4>
+                    <p style={{ margin: 0 }}>
+                      {user.doctor_name || "Department-wide"}
+                    </p>
+                  </div>
+                </div>
               </div>
             )}
-          </>
+          </div>
         )}
       </main>
+
+      <footer className="mc-portal-footer">
+        MediConnect AI · Doctor &amp; Hospital Staff Portal
+      </footer>
     </div>
   );
 }
-
-const styles = {
-  page: {
-    minHeight: "100vh",
-    background: "#F3F8F7",
-    color: "#183B3B",
-    fontFamily: "'Segoe UI', Arial, sans-serif",
-  },
-  header: {
-    background: "linear-gradient(120deg, #102A2A, #164E52)",
-    color: "#FFFFFF",
-    padding: "24px 5%",
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 12,
-  },
-  main: {
-    padding: "28px 5%",
-    maxWidth: 1400,
-    margin: "auto",
-  },
-  button: {
-    background: "#20C7B7",
-    color: "#102A2A",
-    border: "none",
-    borderRadius: 9,
-    padding: "11px 20px",
-    cursor: "pointer",
-    fontWeight: 700,
-  },
-  nav: {
-    display: "flex",
-    flexWrap: "wrap",
-    gap: 10,
-    marginBottom: 24,
-  },
-  navButton: {
-    background: "#FFFFFF",
-    color: "#164E52",
-    border: "1px solid #D7E9E5",
-    borderRadius: 9,
-    padding: "11px 16px",
-    cursor: "pointer",
-    fontWeight: 600,
-  },
-  selected: {
-    background: "#164E52",
-    color: "#FFFFFF",
-  },
-  panel: {
-    background: "#FFFFFF",
-    padding: 24,
-    borderRadius: 14,
-    border: "1px solid #D7E9E5",
-    marginBottom: 20,
-    overflow: "hidden",
-  },
-  grid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
-    gap: 17,
-  },
-  card: {
-    background: "#FFFFFF",
-    color: "#164E52",
-    border: "1px solid #D7E9E5",
-    borderTop: "4px solid #20C7B7",
-    borderRadius: 14,
-    padding: 22,
-    textAlign: "left",
-    cursor: "pointer",
-    fontSize: 16,
-  },
-  count: {
-    fontSize: 30,
-    margin: "14px 0",
-    color: "#159E91",
-  },
-  headingRow: {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    gap: 12,
-    marginBottom: 20,
-    flexWrap: "wrap",
-  },
-  refreshButton: {
-    background: "#164E52",
-    color: "#FFFFFF",
-    border: "none",
-    borderRadius: 8,
-    padding: "10px 18px",
-    cursor: "pointer",
-  },
-  actionButton: {
-    background: "#20C7B7",
-    color: "#102A2A",
-    border: "none",
-    borderRadius: 7,
-    padding: "8px 13px",
-    cursor: "pointer",
-    fontWeight: 600,
-  },
-  tableWrap: {
-    width: "100%",
-    overflowX: "auto",
-  },
-  table: {
-    width: "100%",
-    borderCollapse: "collapse",
-    minWidth: 550,
-  },
-  th: {
-    textAlign: "left",
-    padding: 13,
-    background: "#EAF5F2",
-    borderBottom: "1px solid #D7E9E5",
-  },
-  td: {
-    padding: 13,
-    borderBottom: "1px solid #E5EFEC",
-  },
-  select: {
-    padding: 8,
-    border: "1px solid #D7E9E5",
-    borderRadius: 7,
-    background: "#FFFFFF",
-    color: "#183B3B",
-  },
-  error: {
-    background: "#FDECEC",
-    color: "#A12626",
-    padding: 14,
-    borderRadius: 9,
-    marginBottom: 16,
-  },
-  success: {
-    background: "#E5F7EF",
-    color: "#176B45",
-    padding: 14,
-    borderRadius: 9,
-    marginBottom: 16,
-  },
-};
 
 export default StaffDashboard;

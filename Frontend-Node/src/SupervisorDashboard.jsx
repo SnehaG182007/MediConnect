@@ -1,5 +1,7 @@
-﻿
-import { useEffect, useState, useCallback } from "react";
+﻿import { useEffect, useState, useCallback } from "react";
+import { apiUrl } from "./api.js";
+import { BrandMark, LogoutIcon, RefreshIcon } from "./icons.jsx";
+import "./DashboardShell.css";
 
 const API = {
   dashboard: "/api/hospital/supervisor/dashboard",
@@ -11,31 +13,27 @@ const API = {
   notifications: "/api/hospital/notifications",
   departments: "/api/hospital/departments",
   doctors: "/api/hospital/doctors",
+  staff: "/api/hospital/supervisor/staff",
 };
 
 function getList(data, keys = []) {
   if (Array.isArray(data)) return data;
-
   for (const key of keys) {
     if (Array.isArray(data?.[key])) return data[key];
   }
-
   return [];
 }
 
 function formatDate(value) {
   if (!value) return "Not available";
-
   const date = new Date(value);
-
   return Number.isNaN(date.getTime())
     ? String(value)
-    : date.toLocaleString();
+    : date.toLocaleString("en-IN");
 }
 
 function displayInformation(value) {
   if (!value) return "No information collected";
-
   if (typeof value === "string") {
     try {
       value = JSON.parse(value);
@@ -43,71 +41,50 @@ function displayInformation(value) {
       return value;
     }
   }
-
   if (typeof value === "object") {
     const entries = Object.entries(value);
-
     if (!entries.length) return "No information collected";
-
     return entries
-      .map(([key, val]) => `${key}: ${
-        typeof val === "object"
-          ? JSON.stringify(val)
-          : String(val ?? "Not provided")
-      }`)
+      .map(
+        ([key, val]) =>
+          `${key}: ${
+            typeof val === "object"
+              ? JSON.stringify(val)
+              : String(val ?? "Not provided")
+          }`
+      )
       .join("\n");
   }
-
   return String(value);
 }
 
 function Status({ value }) {
   const status = String(value || "Unknown");
+  const cls = /urgent|high|pending|requested|escalated|unread/i.test(status)
+    ? "mc-badge mc-badge-danger"
+    : /completed|resolved|paid|success|accepted|active/i.test(status)
+      ? "mc-badge mc-badge-success"
+      : /assigned|progress|cancelled/i.test(status)
+        ? "mc-badge mc-badge-warning"
+        : "mc-badge mc-badge-info";
 
-  const color =
-    /urgent|high|pending|requested|escalated/i.test(status)
-      ? "#dc2626"
-      : /completed|resolved|paid|success|accepted|cancelled/i.test(status)
-      ? "#15803d"
-      : /assigned|progress/i.test(status)
-      ? "#d97706"
-      : "#2563eb";
-
-  return (
-    <span
-      style={{
-        color,
-        background: `${color}15`,
-        padding: "5px 10px",
-        borderRadius: 20,
-        fontSize: 12,
-        fontWeight: 600,
-        display: "inline-block",
-      }}
-    >
-      {status}
-    </span>
-  );
+  return <span className={cls}>{status}</span>;
 }
 
 function Section({ title, children }) {
   return (
-    <section style={styles.section}>
-      <h3 style={styles.heading}>{title}</h3>
+    <section className="mc-panel">
+      <h3>{title}</h3>
       {children}
     </section>
   );
 }
 
 function Empty({ children }) {
-  return (
-    <p style={{ color: "#64748b", fontSize: 14 }}>
-      {children}
-    </p>
-  );
+  return <p className="mc-empty">{children}</p>;
 }
 
-function App({ token, onLogout }) {
+function SupervisorDashboard({ token, user, onLogout }) {
   const [dashboard, setDashboard] = useState({});
   const [conversations, setConversations] = useState([]);
   const [patients, setPatients] = useState([]);
@@ -117,26 +94,39 @@ function App({ token, onLogout }) {
   const [notifications, setNotifications] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [doctors, setDoctors] = useState({});
+  const [staffList, setStaffList] = useState([]);
   const [handoffSummaries, setHandoffSummaries] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState([]);
+  const [notice, setNotice] = useState("");
   const [lastUpdated, setLastUpdated] = useState("");
+  const [activeTab, setActiveTab] = useState("Overview");
+
+  // Create staff form
+  const [newStaff, setNewStaff] = useState({
+    username: "",
+    display_name: "",
+    department: "",
+    doctor_name: "",
+    password: "",
+  });
+  const [creatingStaff, setCreatingStaff] = useState(false);
 
   const loadData = useCallback(async () => {
     const errors = [];
 
-    const fetchData = async (name, url) => {
+    const fetchData = async (name, path) => {
       try {
-        const response = await fetch(url, {
-  headers: {
-    Authorization: `Bearer ${token}`,
-  },
-});
-
+        const response = await fetch(apiUrl(path), {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (response.status === 401) {
+          onLogout();
+          throw new Error("Session expired.");
+        }
         if (!response.ok) {
           throw new Error(`${name}: HTTP ${response.status}`);
         }
-
         return await response.json();
       } catch (err) {
         errors.push(err.message);
@@ -154,6 +144,7 @@ function App({ token, onLogout }) {
       notificationData,
       departmentData,
       doctorData,
+      staffData,
     ] = await Promise.all([
       fetchData("Dashboard", API.dashboard),
       fetchData("Conversations", API.conversations),
@@ -164,28 +155,16 @@ function App({ token, onLogout }) {
       fetchData("Notifications", API.notifications),
       fetchData("Departments", API.departments),
       fetchData("Doctors", API.doctors),
+      fetchData("Staff", API.staff),
     ]);
 
-    if (dashboardData) {
-      setDashboard(dashboardData);
-    }
-
+    if (dashboardData) setDashboard(dashboardData);
     if (conversationData) {
-      setConversations(
-        getList(conversationData, ["conversations", "data"])
-      );
+      setConversations(getList(conversationData, ["conversations", "data"]));
     }
-
-    if (patientData) {
-      setPatients(
-        getList(patientData, ["patients", "data"])
-      );
-    }
-
+    if (patientData) setPatients(getList(patientData, ["patients", "data"]));
     if (appointmentData) {
-      setAppointments(
-        getList(appointmentData, ["appointments", "data"])
-      );
+      setAppointments(getList(appointmentData, ["appointments", "data"]));
     }
 
     const escalationList = escalationData
@@ -194,1113 +173,709 @@ function App({ token, onLogout }) {
 
     if (escalationList) {
       setEscalations(escalationList);
-
       const summaryResults = await Promise.all(
         escalationList.map(async (item) => {
           try {
             const response = await fetch(
-  `/api/hospital/escalations/${item.id}/handoff-summary`,
-  {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  }
-);
-
-            if (!response.ok) {
-              throw new Error(`Summary unavailable for ${item.id}`);
-            }
-
+              apiUrl(`/api/hospital/escalations/${item.id}/handoff-summary`),
+              { headers: { Authorization: `Bearer ${token}` } }
+            );
+            if (!response.ok) throw new Error();
             const summary = await response.json();
-
             return [item.id, summary];
           } catch {
             return [item.id, null];
           }
         })
       );
-
-      setHandoffSummaries(
-        Object.fromEntries(summaryResults)
-      );
+      setHandoffSummaries(Object.fromEntries(summaryResults));
     }
 
     if (auditData) {
-      setActivities(
-        getList(auditData, [
-          "audit_logs",
-          "logs",
-          "data",
-        ])
-      );
+      setActivities(getList(auditData, ["audit_logs", "logs", "data"]));
     }
-
     if (notificationData) {
-      setNotifications(
-        getList(notificationData, [
-          "notifications",
-          "data",
-        ])
-      );
+      setNotifications(getList(notificationData, ["notifications", "data"]));
     }
-
     if (departmentData) {
-      setDepartments(
-        getList(departmentData, [
-          "departments",
-          "data",
-        ])
-      );
+      const deptList = getList(departmentData, ["departments", "data"]);
+      setDepartments(deptList);
     }
-
-    if (doctorData) {
-      setDoctors(doctorData.doctors || {});
-    }
+    if (doctorData) setDoctors(doctorData.doctors || {});
+    if (staffData) setStaffList(getList(staffData, ["staff", "data"]));
 
     setError(errors);
     setLastUpdated(new Date().toLocaleTimeString());
     setLoading(false);
-  }, [token]);
+  }, [onLogout, token]);
 
   useEffect(() => {
-    loadData();
-
-    const timer = setInterval(loadData, 10000);
-
-    return () => clearInterval(timer);
+    const initial = setTimeout(() => {
+      loadData();
+    }, 0);
+    const timer = setInterval(loadData, 15000);
+    return () => {
+      clearTimeout(initial);
+      clearInterval(timer);
+    };
   }, [loadData]);
 
+  const handleCreateStaff = async (event) => {
+    event.preventDefault();
+    setNotice("");
+    setCreatingStaff(true);
+    try {
+      const response = await fetch(apiUrl(API.staff), {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(newStaff),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || "Unable to create staff account.");
+      }
+      setNotice("Staff account created successfully.");
+      setNewStaff({
+        username: "",
+        display_name: "",
+        department: "",
+        doctor_name: "",
+        password: "",
+      });
+      await loadData();
+    } catch (err) {
+      setError([err.message]);
+    } finally {
+      setCreatingStaff(false);
+    }
+  };
+
+  const handleToggleStaff = async (member) => {
+    try {
+      const response = await fetch(apiUrl(`${API.staff}/${member.id}/status`), {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ active: !member.active }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || "Unable to update staff status.");
+      }
+      setNotice(`Updated status for ${member.display_name}.`);
+      await loadData();
+    } catch (err) {
+      setError([err.message]);
+    }
+  };
+
   const activeCalls = conversations.filter(
-    item =>
-      String(item.status).toLowerCase() === "active"
+    (item) => String(item.status).toLowerCase() === "active"
   );
 
   const urgentEscalations = escalations.filter(
-    item =>
-      ["urgent", "high"].includes(
-        String(item.priority || "").toLowerCase()
-      ) &&
+    (item) =>
+      ["urgent", "high"].includes(String(item.priority || "").toLowerCase()) &&
       String(item.status || "").toLowerCase() !== "resolved"
   );
 
   const pendingHandoffs = escalations.filter(
-    item =>
+    (item) =>
       ["requested", "accepted"].includes(
         String(item.handoff_status || "").toLowerCase()
-      ) &&
-      String(item.status || "").toLowerCase() !== "resolved"
+      ) && String(item.status || "").toLowerCase() !== "resolved"
   );
 
-  const toolActivities = activities.filter(activity => {
-    const action = String(
-      activity.action || ""
-    ).toLowerCase();
-
-    return /patient|appointment|doctor|availability|queue|journey|escalation|notification|billing|report|conversation|safety|handoff/.test(
-      action
-    );
-  });
+  const toolActivities = activities.filter((activity) =>
+    /patient|appointment|doctor|availability|queue|journey|escalation|notification|billing|report|conversation|safety|handoff/.test(
+      String(activity.action || "").toLowerCase()
+    )
+  );
 
   const unreadNotifications = notifications.filter(
-    item =>
-      String(item.status || "").toLowerCase() === "unread"
+    (item) => String(item.status || "").toLowerCase() === "unread"
   );
 
+  const tabs = [
+    "Overview",
+    "Appointments",
+    "Patients",
+    "Escalations",
+    "Conversations",
+    "Staff",
+    "Audit",
+  ];
+
   return (
-    <div style={styles.page}>
-      <header style={styles.header}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: 25 }}>
-            MediConnect AI
-          </h1>
-
-          <p
-            style={{
-              margin: "6px 0 0",
-              color: "#cbd5e1",
-            }}
-          >
-            Hospital Supervisor Dashboard
-          </p>
-        </div>
-
-        <button
-  onClick={onLogout}
-  style={{
-    ...styles.refreshButton,
-    background: "#dc2626",
-    marginLeft: "10px"
-  }}
->
-  Logout
-</button>
-      </header>
-
-      <main style={styles.main}>
-        <div style={styles.topRow}>
+    <div className="mc-portal">
+      <header className="mc-portal-header">
+        <div className="mc-portal-brand">
+          <div className="mc-portal-brand-mark">
+            <BrandMark size={20} />
+          </div>
           <div>
-            <h2 style={{ margin: 0 }}>
-              Overview
-            </h2>
-
-            <p
-              style={{
-                color: "#64748b",
-                fontSize: 13,
-              }}
-            >
-              Monitor hospital receptionist activity
+            <h1>MediConnect AI</h1>
+            <p>
+              Supervisor Command Center
+              {user?.display_name ? ` · ${user.display_name}` : ""}
             </p>
           </div>
+        </div>
 
-          <p
-            style={{
-              color: "#64748b",
-              fontSize: 12,
-            }}
+        <div className="mc-portal-header-actions">
+          <button
+            type="button"
+            className="mc-btn-ghost"
+            onClick={loadData}
+            disabled={loading}
           >
+            <RefreshIcon size={15} />
+            <span>Refresh</span>
+          </button>
+          <button type="button" className="mc-btn-teal" onClick={onLogout}>
+            <LogoutIcon size={15} />
+            <span>Logout</span>
+          </button>
+        </div>
+      </header>
+
+      <main className="mc-portal-main">
+        <nav className="mc-portal-tabs" aria-label="Supervisor dashboard sections">
+          {tabs.map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setActiveTab(tab)}
+              className={`mc-portal-tab ${activeTab === tab ? "active" : ""}`}
+            >
+              {tab}
+            </button>
+          ))}
+        </nav>
+
+        <div className="mc-portal-heading">
+          <div>
+            <h2>{activeTab}</h2>
+            <p>Monitor live hospital activity, escalations, and AI operations.</p>
+          </div>
+          <p style={{ margin: 0, fontSize: 12, color: "var(--mc-text-subtle)" }}>
             Last updated: {lastUpdated || "Loading..."}
           </p>
         </div>
 
-        {error.length > 0 && (
-          <div style={styles.errorBox}>
-            <strong>
-              Some dashboard data could not be loaded:
-            </strong>
+        {notice && (
+          <div className="mc-alert mc-alert-success" role="status">
+            {notice}
+          </div>
+        )}
 
-            {error.map((item, index) => (
-              <div key={index}>{item}</div>
+        {error.length > 0 && (
+          <div className="mc-alert mc-alert-error" role="alert">
+            <strong>Some dashboard data could not be loaded:</strong>
+            {error.map((item, idx) => (
+              <div key={idx}>{item}</div>
             ))}
           </div>
         )}
 
-        {loading && <p>Loading dashboard...</p>}
+        {loading && <div className="mc-panel">Loading supervisor dashboard...</div>}
 
-        {/* OVERVIEW CARDS */}
+        <div className="mc-animate-in">
+          {/* OVERVIEW */}
+          {activeTab === "Overview" && (
+            <>
+              <div className="mc-stat-grid">
+                {[
+                  ["Total Patients", dashboard.total_patients ?? patients.length],
+                  ["Appointments", dashboard.total_appointments ?? appointments.length],
+                  ["Active Calls", dashboard.active_conversations ?? activeCalls.length],
+                  ["Completed Calls", dashboard.completed_conversations ?? 0],
+                  ["Pending Escalations", dashboard.pending_escalations ?? 0],
+                  ["Urgent Alerts", dashboard.urgent_escalations ?? urgentEscalations.length],
+                  ["Pending Handoffs", pendingHandoffs.length],
+                  ["Unread Notifications", unreadNotifications.length],
+                ].map(([label, value]) => (
+                  <div key={label} className="mc-stat-card">
+                    <span>{label}</span>
+                    <strong>{value}</strong>
+                  </div>
+                ))}
+              </div>
 
-        <div style={styles.cards}>
-          {[
-            [
-              "Total Patients",
-              dashboard.total_patients ?? patients.length,
-            ],
-            [
-              "Appointments",
-              dashboard.total_appointments ?? appointments.length,
-            ],
-            [
-              "Active Calls",
-              dashboard.active_conversations ?? activeCalls.length,
-            ],
-            [
-              "Completed Calls",
-              dashboard.completed_conversations ?? 0,
-            ],
-            [
-              "Pending Escalations",
-              dashboard.pending_escalations ?? 0,
-            ],
-            [
-              "Urgent Alerts",
-              dashboard.urgent_escalations ?? urgentEscalations.length,
-            ],
-            [
-              "Pending Handoffs",
-              pendingHandoffs.length,
-            ],
-            [
-              "Unread Notifications",
-              unreadNotifications.length,
-            ],
-          ].map(([label, value]) => (
-            <div key={label} style={styles.card}>
-              <p style={styles.cardLabel}>{label}</p>
-              <h2 style={styles.cardValue}>{value}</h2>
-            </div>
-          ))}
+              <Section title="Hospital Information — Departments & Doctors">
+                {departments.length === 0 ? (
+                  <Empty>No department information available.</Empty>
+                ) : (
+                  <div className="mc-card-grid">
+                    {departments.map((department) => {
+                      const departmentDoctors = doctors[department] || [];
+                      return (
+                        <div key={department} className="mc-sub-card">
+                          <h4>{department}</h4>
+                          {departmentDoctors.length === 0 ? (
+                            <Empty>No doctors listed.</Empty>
+                          ) : (
+                            <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.9, fontSize: 13.5, color: "var(--mc-text-muted)" }}>
+                              {departmentDoctors.map((doctor, idx) => (
+                                <li key={`${department}-${doctor}-${idx}`}>{doctor}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Section>
+
+              <Section title="Staff Notifications">
+                {notifications.length === 0 ? (
+                  <Empty>No staff notifications available.</Empty>
+                ) : (
+                  <div className="mc-table-wrap">
+                    <table className="mc-table">
+                      <thead>
+                        <tr>
+                          <th>ID</th>
+                          <th>Patient</th>
+                          <th>Escalation</th>
+                          <th>Message</th>
+                          <th>Priority</th>
+                          <th>Status</th>
+                          <th>Created</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {notifications.map((item, idx) => (
+                          <tr key={item.id || idx}>
+                            <td>#{item.id ?? "—"}</td>
+                            <td>{item.patient_name || item.patient_id || "—"}</td>
+                            <td>{item.escalation_id ?? "—"}</td>
+                            <td>{item.message || "—"}</td>
+                            <td><Status value={item.priority} /></td>
+                            <td><Status value={item.status} /></td>
+                            <td>{formatDate(item.created_at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Section>
+            </>
+          )}
+
+          {/* APPOINTMENTS */}
+          {activeTab === "Appointments" && (
+            <Section title="Appointment Details">
+              {appointments.length === 0 ? (
+                <Empty>No appointment records available.</Empty>
+              ) : (
+                <div className="mc-table-wrap">
+                  <table className="mc-table">
+                    <thead>
+                      <tr>
+                        <th>ID</th>
+                        <th>Patient</th>
+                        <th>Patient ID</th>
+                        <th>Doctor</th>
+                        <th>Department</th>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {appointments.map((appt, idx) => (
+                        <tr key={appt.id || idx}>
+                          <td>#{appt.id ?? "—"}</td>
+                          <td><strong>{appt.patient_name || "—"}</strong></td>
+                          <td>#{appt.patient_id ?? "—"}</td>
+                          <td>{appt.doctor_name || "—"}</td>
+                          <td>{appt.department || "—"}</td>
+                          <td>{appt.appointment_date || "—"}</td>
+                          <td>{appt.appointment_time || "—"}</td>
+                          <td><Status value={appt.status} /></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Section>
+          )}
+
+          {/* PATIENTS */}
+          {activeTab === "Patients" && (
+            <Section title="Patient Information">
+              {patients.length === 0 ? (
+                <Empty>No patient records available.</Empty>
+              ) : (
+                <div className="mc-table-wrap">
+                  <table className="mc-table">
+                    <thead>
+                      <tr>
+                        <th>Patient ID</th>
+                        <th>Name</th>
+                        <th>Phone</th>
+                        <th>Registered</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {patients.map((patient, idx) => (
+                        <tr key={patient.id || idx}>
+                          <td>#{patient.id ?? "—"}</td>
+                          <td><strong>{patient.name || "—"}</strong></td>
+                          <td>{patient.phone || "—"}</td>
+                          <td>{formatDate(patient.created_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Section>
+          )}
+
+          {/* ESCALATIONS & HANDOFF */}
+          {activeTab === "Escalations" && (
+            <>
+              <Section title="Escalation Alerts">
+                {escalations.length === 0 ? (
+                  <Empty>No escalation records available.</Empty>
+                ) : (
+                  <div className="mc-table-wrap">
+                    <table className="mc-table">
+                      <thead>
+                        <tr>
+                          <th>ID</th>
+                          <th>Patient</th>
+                          <th>Reason</th>
+                          <th>Priority</th>
+                          <th>Urgency</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {escalations.map((item, idx) => (
+                          <tr key={item.id || idx}>
+                            <td>#{item.id ?? "—"}</td>
+                            <td>{item.patient_name || item.patient_id || "—"}</td>
+                            <td>{item.reason || "—"}</td>
+                            <td><Status value={item.priority} /></td>
+                            <td><Status value={item.urgency_level || "Not set"} /></td>
+                            <td><Status value={item.status} /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Section>
+
+              <Section title="Human Handoff Monitoring">
+                {escalations.length === 0 ? (
+                  <Empty>No handoff records available.</Empty>
+                ) : (
+                  <div className="mc-card-grid">
+                    {escalations.map((item) => {
+                      const summary = handoffSummaries[item.id] || {};
+                      const collected =
+                        summary.collected_information ??
+                        item.collected_information ??
+                        {};
+
+                      return (
+                        <div key={item.id} className="mc-sub-card">
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 10 }}>
+                            <h4 style={{ margin: 0 }}>Escalation #{item.id}</h4>
+                            <Status value={item.handoff_status || "Not Required"} />
+                          </div>
+                          <p style={{ fontSize: 13, margin: "4px 0" }}>
+                            <strong>Patient:</strong> {item.patient_name || "Not available"} (#{item.patient_id ?? "—"})
+                          </p>
+                          <p style={{ fontSize: 13, margin: "4px 0" }}>
+                            <strong>Phone:</strong> {item.patient_phone || "Not available"}
+                          </p>
+                          <p style={{ fontSize: 13, margin: "4px 0" }}>
+                            <strong>Assigned Staff:</strong> {item.assigned_staff_name || "Not assigned"}
+                          </p>
+                          <p style={{ fontSize: 13, margin: "4px 0" }}>
+                            <strong>Reason:</strong> {item.reason || "Not available"}
+                          </p>
+                          <div style={{ marginTop: 10, padding: 10, borderRadius: 9, background: "#ffffff", border: "1px solid var(--mc-border)", fontSize: 12.5 }}>
+                            <strong>Handoff Summary</strong>
+                            <p style={{ margin: "4px 0 0", color: "var(--mc-text-muted)" }}>
+                              {summary.handoff_summary || item.handoff_summary || "No handoff summary saved yet."}
+                            </p>
+                          </div>
+                          <div style={{ marginTop: 8, padding: 10, borderRadius: 9, background: "#ffffff", border: "1px solid var(--mc-border)", fontSize: 12.5 }}>
+                            <strong>Collected Information</strong>
+                            <pre style={{ margin: "4px 0 0", whiteSpace: "pre-wrap", fontFamily: "inherit", color: "var(--mc-text-muted)" }}>
+                              {displayInformation(collected)}
+                            </pre>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Section>
+            </>
+          )}
+
+          {/* CONVERSATIONS */}
+          {activeTab === "Conversations" && (
+            <>
+              <Section title="Live Conversation Monitoring">
+                {activeCalls.length === 0 ? (
+                  <Empty>No active conversations right now.</Empty>
+                ) : (
+                  <div className="mc-table-wrap">
+                    <table className="mc-table">
+                      <thead>
+                        <tr>
+                          <th>Session ID</th>
+                          <th>Patient ID</th>
+                          <th>Status</th>
+                          <th>Started</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {activeCalls.map((call, idx) => (
+                          <tr key={call.id || call.session_id || idx}>
+                            <td>{call.session_id || call.id || "—"}</td>
+                            <td>{call.patient_id ?? "—"}</td>
+                            <td><Status value={call.status} /></td>
+                            <td>{formatDate(call.started_at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Section>
+
+              <Section title="Call History">
+                {conversations.length === 0 ? (
+                  <Empty>No conversation history available.</Empty>
+                ) : (
+                  <div className="mc-table-wrap">
+                    <table className="mc-table">
+                      <thead>
+                        <tr>
+                          <th>Session ID</th>
+                          <th>Patient ID</th>
+                          <th>Status</th>
+                          <th>Date</th>
+                          <th>Summary</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {conversations.map((call, idx) => (
+                          <tr key={call.id || call.session_id || idx}>
+                            <td>{call.session_id || call.id || "—"}</td>
+                            <td>{call.patient_id ?? "—"}</td>
+                            <td><Status value={call.status} /></td>
+                            <td>{formatDate(call.started_at || call.created_at)}</td>
+                            <td>{call.summary || "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Section>
+            </>
+          )}
+
+          {/* STAFF MANAGEMENT */}
+          {activeTab === "Staff" && (
+            <>
+              <Section title="Create Staff Account">
+                <form onSubmit={handleCreateStaff}>
+                  <div className="mc-form-grid">
+                    <div>
+                      <label htmlFor="staff-username">Username</label>
+                      <input
+                        id="staff-username"
+                        required
+                        minLength={3}
+                        maxLength={40}
+                        value={newStaff.username}
+                        onChange={(e) => setNewStaff((s) => ({ ...s, username: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="staff-name">Display Name</label>
+                      <input
+                        id="staff-name"
+                        required
+                        value={newStaff.display_name}
+                        onChange={(e) => setNewStaff((s) => ({ ...s, display_name: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="staff-dept">Department</label>
+                      <select
+                        id="staff-dept"
+                        required
+                        value={newStaff.department}
+                        onChange={(e) => setNewStaff((s) => ({ ...s, department: e.target.value }))}
+                      >
+                        <option value="">Select department</option>
+                        {departments.map((d) => (
+                          <option key={d} value={d}>{d}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="staff-doc">Doctor Name (optional)</label>
+                      <input
+                        id="staff-doc"
+                        value={newStaff.doctor_name}
+                        onChange={(e) => setNewStaff((s) => ({ ...s, doctor_name: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="staff-pw">Password (12+ chars)</label>
+                      <input
+                        id="staff-pw"
+                        type="password"
+                        required
+                        minLength={12}
+                        value={newStaff.password}
+                        onChange={(e) => setNewStaff((s) => ({ ...s, password: e.target.value }))}
+                      />
+                    </div>
+                  </div>
+                  <button type="submit" className="mc-btn-navy" disabled={creatingStaff}>
+                    {creatingStaff ? "Creating..." : "Create Staff Account"}
+                  </button>
+                </form>
+              </Section>
+
+              <Section title="Hospital Staff Accounts">
+                {staffList.length === 0 ? (
+                  <Empty>No staff accounts found.</Empty>
+                ) : (
+                  <div className="mc-table-wrap">
+                    <table className="mc-table">
+                      <thead>
+                        <tr>
+                          <th>ID</th>
+                          <th>Name</th>
+                          <th>Username</th>
+                          <th>Department</th>
+                          <th>Doctor</th>
+                          <th>Status</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {staffList.map((member) => (
+                          <tr key={member.id}>
+                            <td>#{member.id}</td>
+                            <td><strong>{member.display_name}</strong></td>
+                            <td>{member.username}</td>
+                            <td>{member.department || "—"}</td>
+                            <td>{member.doctor_name || "—"}</td>
+                            <td>
+                              <Status value={member.active ? "Active" : "Inactive"} />
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="mc-portal-tab"
+                                onClick={() => handleToggleStaff(member)}
+                              >
+                                {member.active ? "Deactivate" : "Activate"}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Section>
+            </>
+          )}
+
+          {/* AUDIT */}
+          {activeTab === "Audit" && (
+            <>
+              <Section title="Tool-Call / API Activity Monitor">
+                <p className="mc-empty" style={{ paddingTop: 0 }}>
+                  Backend operations recorded in the audit log ({toolActivities.length} total).
+                </p>
+                {toolActivities.length === 0 ? (
+                  <Empty>No tool-related activities recorded yet.</Empty>
+                ) : (
+                  <div className="mc-table-wrap">
+                    <table className="mc-table">
+                      <thead>
+                        <tr>
+                          <th>Operation</th>
+                          <th>Details</th>
+                          <th>Time</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {toolActivities.slice(0, 25).map((activity, idx) => (
+                          <tr key={activity.id || idx}>
+                            <td><Status value={activity.action} /></td>
+                            <td>{activity.details || "—"}</td>
+                            <td>{formatDate(activity.created_at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Section>
+
+              <Section title="Recent System Activities">
+                {activities.length === 0 ? (
+                  <Empty>No recent activities available.</Empty>
+                ) : (
+                  <div className="mc-table-wrap">
+                    <table className="mc-table">
+                      <thead>
+                        <tr>
+                          <th>Action</th>
+                          <th>Details</th>
+                          <th>Time</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {activities.slice(0, 15).map((activity, idx) => (
+                          <tr key={activity.id || idx}>
+                            <td>{activity.action || "—"}</td>
+                            <td>{activity.details || "—"}</td>
+                            <td>{formatDate(activity.created_at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Section>
+            </>
+          )}
         </div>
-
-        {/* HOSPITAL INFORMATION */}
-
-        <Section title="Hospital Information - Departments & Doctors">
-          {departments.length === 0 ? (
-            <Empty>
-              No department information available.
-            </Empty>
-          ) : (
-            <div style={styles.departmentGrid}>
-              {departments.map((department) => {
-                const departmentDoctors =
-                  doctors[department] || [];
-
-                return (
-                  <div
-                    key={department}
-                    style={styles.departmentCard}
-                  >
-                    <h4 style={styles.departmentTitle}>
-                      {department}
-                    </h4>
-
-                    {departmentDoctors.length === 0 ? (
-                      <Empty>
-                        No doctors listed for this department.
-                      </Empty>
-                    ) : (
-                      <ul style={styles.doctorList}>
-                        {departmentDoctors.map(
-                          (doctor, index) => (
-                            <li
-                              key={`${department}-${doctor}-${index}`}
-                            >
-                              {doctor}
-                            </li>
-                          )
-                        )}
-                      </ul>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </Section>
-
-        {/* LIVE CONVERSATIONS */}
-
-        <Section title="Live Conversation Monitoring">
-          {activeCalls.length === 0 ? (
-            <Empty>
-              No active conversations right now.
-            </Empty>
-          ) : (
-            <div style={styles.tableWrapper}>
-              <table style={styles.table}>
-                <thead>
-                  <tr>
-                    {[
-                      "Session ID",
-                      "Patient ID",
-                      "Status",
-                      "Started",
-                    ].map(x => (
-                      <th key={x} style={styles.cell}>
-                        {x}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {activeCalls.map((call, index) => (
-                    <tr
-                      key={call.id || call.session_id || index}
-                    >
-                      <td style={styles.cell}>
-                        {call.session_id || call.id || "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {call.patient_id ?? "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        <Status value={call.status} />
-                      </td>
-
-                      <td style={styles.cell}>
-                        {formatDate(call.started_at)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Section>
-
-        {/* PATIENT INFORMATION */}
-
-        <Section title="Patient Information">
-          {patients.length === 0 ? (
-            <Empty>
-              No patient records available.
-            </Empty>
-          ) : (
-            <div style={styles.tableWrapper}>
-              <table style={styles.table}>
-                <thead>
-                  <tr>
-                    {[
-                      "Patient ID",
-                      "Name",
-                      "Phone",
-                      "Registered",
-                    ].map(x => (
-                      <th key={x} style={styles.cell}>
-                        {x}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {patients.map((patient, index) => (
-                    <tr key={patient.id || index}>
-                      <td style={styles.cell}>
-                        {patient.id ?? "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {patient.name || "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {patient.phone || "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {formatDate(patient.created_at)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Section>
-
-        {/* APPOINTMENT INFORMATION */}
-
-        <Section title="Appointment Details">
-          {appointments.length === 0 ? (
-            <Empty>
-              No appointment records available.
-            </Empty>
-          ) : (
-            <div style={styles.tableWrapper}>
-              <table style={styles.table}>
-                <thead>
-                  <tr>
-                    {[
-                      "Appointment ID",
-                      "Patient",
-                      "Patient ID",
-                      "Doctor",
-                      "Department",
-                      "Date",
-                      "Time",
-                      "Status",
-                    ].map((heading) => (
-                      <th key={heading} style={styles.cell}>
-                        {heading}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {appointments.map((appointment, index) => (
-                    <tr key={appointment.id || index}>
-                      <td style={styles.cell}>
-                        {appointment.id ?? "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {appointment.patient_name || "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {appointment.patient_id ?? "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {appointment.doctor_name || "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {appointment.department || "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {appointment.appointment_date || "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {appointment.appointment_time || "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        <Status value={appointment.status} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Section>
-
-        {/* ESCALATION ALERTS */}
-
-        <Section title="Escalation Alerts">
-          {escalations.length === 0 ? (
-            <Empty>
-              No escalation records available.
-            </Empty>
-          ) : (
-            <div style={styles.tableWrapper}>
-              <table style={styles.table}>
-                <thead>
-                  <tr>
-                    {[
-                      "ID",
-                      "Patient",
-                      "Reason",
-                      "Priority",
-                      "Urgency",
-                      "Status",
-                    ].map(x => (
-                      <th key={x} style={styles.cell}>
-                        {x}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {escalations.map((item, index) => (
-                    <tr key={item.id || index}>
-                      <td style={styles.cell}>
-                        {item.id ?? "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {item.patient_name ||
-                          item.patient_id ||
-                          "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {item.reason || "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        <Status value={item.priority} />
-                      </td>
-
-                      <td style={styles.cell}>
-                        <Status
-                          value={item.urgency_level || "Not set"}
-                        />
-                      </td>
-
-                      <td style={styles.cell}>
-                        <Status value={item.status} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Section>
-
-        {/* HUMAN HANDOFF MONITORING */}
-
-        <Section title="Human Handoff Monitoring">
-          {escalations.length === 0 ? (
-            <Empty>
-              No handoff records available.
-            </Empty>
-          ) : (
-            <div style={styles.handoffGrid}>
-              {escalations.map((item) => {
-                const summary =
-                  handoffSummaries[item.id] || {};
-
-                const collected =
-                  summary.collected_information ??
-                  item.collected_information ??
-                  {};
-
-                return (
-                  <div
-                    key={item.id}
-                    style={styles.handoffCard}
-                  >
-                    <div style={styles.handoffHeader}>
-                      <strong>
-                        Escalation #{item.id}
-                      </strong>
-
-                      <Status
-                        value={
-                          item.handoff_status || "Not Required"
-                        }
-                      />
-                    </div>
-
-                    <p>
-                      <strong>Patient:</strong>{" "}
-                      {item.patient_name || "Not available"}
-                    </p>
-
-                    <p>
-                      <strong>Patient ID:</strong>{" "}
-                      {item.patient_id ?? "—"}
-                    </p>
-
-                    <p>
-                      <strong>Phone:</strong>{" "}
-                      {item.patient_phone || "Not available"}
-                    </p>
-
-                    <p>
-                      <strong>Priority:</strong>{" "}
-                      <Status value={item.priority} />
-                    </p>
-
-                    <p>
-                      <strong>Urgency:</strong>{" "}
-                      <Status
-                        value={
-                          summary.urgency_level ||
-                          item.urgency_level ||
-                          "Not set"
-                        }
-                      />
-                    </p>
-
-                    <p>
-                      <strong>Assigned Staff:</strong>{" "}
-                      {item.assigned_staff_name ||
-                        "Not assigned"}
-                    </p>
-
-                    <p>
-                      <strong>Staff ID:</strong>{" "}
-                      {item.assigned_staff_id ||
-                        "Not assigned"}
-                    </p>
-
-                    <p>
-                      <strong>Reason:</strong>{" "}
-                      {item.reason || "Not available"}
-                    </p>
-
-                    <div style={styles.infoBox}>
-                      <strong>Handoff Summary</strong>
-
-                      <p>
-                        {summary.handoff_summary ||
-                          item.handoff_summary ||
-                          "No handoff summary saved yet."}
-                      </p>
-                    </div>
-
-                    <div style={styles.infoBox}>
-                      <strong>
-                        Collected Patient Information
-                      </strong>
-
-                      <pre style={styles.pre}>
-                        {displayInformation(collected)}
-                      </pre>
-                    </div>
-
-                    <p style={styles.smallText}>
-                      Created: {formatDate(item.created_at)}
-                    </p>
-
-                    <p style={styles.smallText}>
-                      Last handoff update:{" "}
-                      {formatDate(item.handoff_updated_at)}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </Section>
-
-        {/* STAFF NOTIFICATIONS */}
-
-        <Section title="Staff Notifications">
-          {notifications.length === 0 ? (
-            <Empty>
-              No staff notifications available.
-            </Empty>
-          ) : (
-            <div style={styles.tableWrapper}>
-              <table style={styles.table}>
-                <thead>
-                  <tr>
-                    {[
-                      "ID",
-                      "Patient",
-                      "Escalation",
-                      "Message",
-                      "Priority",
-                      "Status",
-                      "Created",
-                    ].map(x => (
-                      <th key={x} style={styles.cell}>
-                        {x}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {notifications.map((item, index) => (
-                    <tr key={item.id || index}>
-                      <td style={styles.cell}>
-                        {item.id ?? "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {item.patient_name ||
-                          item.patient_id ||
-                          "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {item.escalation_id ?? "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {item.message || "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        <Status value={item.priority} />
-                      </td>
-
-                      <td style={styles.cell}>
-                        <Status value={item.status} />
-                      </td>
-
-                      <td style={styles.cell}>
-                        {formatDate(item.created_at)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Section>
-
-        {/* CALL HISTORY */}
-
-        <Section title="Call History">
-          {conversations.length === 0 ? (
-            <Empty>
-              No conversation history available.
-            </Empty>
-          ) : (
-            <div style={styles.tableWrapper}>
-              <table style={styles.table}>
-                <thead>
-                  <tr>
-                    {[
-                      "Session ID",
-                      "Patient ID",
-                      "Status",
-                      "Date",
-                      "Summary",
-                    ].map(x => (
-                      <th key={x} style={styles.cell}>
-                        {x}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {conversations.map((call, index) => (
-                    <tr
-                      key={call.id || call.session_id || index}
-                    >
-                      <td style={styles.cell}>
-                        {call.session_id || call.id || "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {call.patient_id ?? "—"}
-                      </td>
-
-                      <td style={styles.cell}>
-                        <Status value={call.status} />
-                      </td>
-
-                      <td style={styles.cell}>
-                        {formatDate(
-                          call.started_at || call.created_at
-                        )}
-                      </td>
-
-                      <td style={styles.cell}>
-                        {call.summary || "—"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Section>
-
-        {/* TOOL ACTIVITY */}
-
-        <Section title="Tool-Call / API Activity Monitor">
-          <p style={styles.description}>
-            Backend operations recorded in the audit log.
-            These are API activities, not a live trace of
-            voice-AI tool calls.
-          </p>
-
-          <h2 style={{ color: "#172554" }}>
-            {toolActivities.length}{" "}
-            <span
-              style={{
-                fontSize: 13,
-                fontWeight: 400,
-                color: "#64748b",
-              }}
-            >
-              recorded tool-related activities
-            </span>
-          </h2>
-
-          {toolActivities.length === 0 ? (
-            <Empty>
-              No tool-related activities recorded yet.
-            </Empty>
-          ) : (
-            <div style={styles.tableWrapper}>
-              <table style={styles.table}>
-                <thead>
-                  <tr>
-                    {[
-                      "Operation",
-                      "Details",
-                      "Time",
-                    ].map(x => (
-                      <th key={x} style={styles.cell}>
-                        {x}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {toolActivities
-                    .slice(0, 20)
-                    .map((activity, index) => (
-                      <tr key={activity.id || index}>
-                        <td style={styles.cell}>
-                          <Status value={activity.action} />
-                        </td>
-
-                        <td style={styles.cell}>
-                          {activity.details || "—"}
-                        </td>
-
-                        <td style={styles.cell}>
-                          {formatDate(activity.created_at)}
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Section>
-
-        {/* SYSTEM ACTIVITIES */}
-
-        <Section title="Recent System Activities">
-          {activities.length === 0 ? (
-            <Empty>
-              No recent activities available.
-            </Empty>
-          ) : (
-            <div style={styles.tableWrapper}>
-              <table style={styles.table}>
-                <thead>
-                  <tr>
-                    {[
-                      "Action",
-                      "Details",
-                      "Time",
-                    ].map(x => (
-                      <th key={x} style={styles.cell}>
-                        {x}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {activities
-                    .slice(0, 10)
-                    .map((activity, index) => (
-                      <tr key={activity.id || index}>
-                        <td style={styles.cell}>
-                          {activity.action || "—"}
-                        </td>
-
-                        <td style={styles.cell}>
-                          {activity.details || "—"}
-                        </td>
-
-                        <td style={styles.cell}>
-                          {formatDate(activity.created_at)}
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Section>
-
-        <p style={styles.footer}>
-          MediConnect AI • Supervisor Monitoring System
-        </p>
       </main>
+
+      <footer className="mc-portal-footer">
+        MediConnect AI · Supervisor Monitoring &amp; Operations System
+      </footer>
     </div>
   );
 }
 
-const styles = {
-  page: {
-    minHeight: "100vh",
-    background: "#F3F8F7",
-    color: "#183B3B",
-    fontFamily: "'Segoe UI', Arial, sans-serif",
-  },
-
-  header: {
-    background: "linear-gradient(120deg, #102A2A, #164E52)",
-    color: "#FFFFFF",
-    padding: "25px 5%",
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 16,
-    boxShadow: "0 4px 18px rgba(16,42,42,0.16)",
-  },
-
-  refreshButton: {
-    background: "#20C7B7",
-    color: "#102A2A",
-    border: "none",
-    padding: "11px 21px",
-    borderRadius: 9,
-    cursor: "pointer",
-    fontWeight: 700,
-    fontSize: 13,
-    boxShadow: "0 3px 10px rgba(32,199,183,0.2)",
-  },
-
-  main: {
-    padding: "30px 5%",
-    maxWidth: 1550,
-    margin: "auto",
-  },
-
-  topRow: {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 12,
-    marginBottom: 22,
-  },
-
-  errorBox: {
-    background: "#FFF0EE",
-    color: "#A12D24",
-    padding: 16,
-    borderRadius: 10,
-    border: "1px solid #F5C6C0",
-    marginBottom: 20,
-    fontSize: 13,
-    lineHeight: 1.7,
-  },
-
-  cards: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
-    gap: 17,
-    marginBottom: 30,
-  },
-
-  card: {
-    background: "#FFFFFF",
-    padding: "22px 20px",
-    borderRadius: 14,
-    boxShadow: "0 4px 15px rgba(16,42,42,0.06)",
-    border: "1px solid #D7E9E5",
-    borderTop: "4px solid #20C7B7",
-  },
-
-  cardLabel: {
-    color: "#647C7A",
-    margin: 0,
-    fontSize: 13,
-    fontWeight: 600,
-    lineHeight: 1.5,
-  },
-
-  cardValue: {
-    fontSize: 32,
-    fontWeight: 750,
-    margin: "13px 0 0",
-    color: "#164E52",
-  },
-
-  section: {
-    background: "#FFFFFF",
-    padding: 23,
-    borderRadius: 15,
-    border: "1px solid #D7E9E5",
-    marginBottom: 23,
-    overflowX: "auto",
-    boxShadow: "0 3px 14px rgba(16,42,42,0.045)",
-  },
-
-  heading: {
-    fontSize: 18,
-    fontWeight: 750,
-    margin: "0 0 19px",
-    paddingBottom: 13,
-    color: "#164E52",
-    borderBottom: "2px solid #E7F5F2",
-  },
-
-  tableWrapper: {
-    width: "100%",
-    overflowX: "auto",
-    borderRadius: 9,
-  },
-
-  table: {
-    width: "100%",
-    borderCollapse: "collapse",
-    textAlign: "left",
-    minWidth: 650,
-    background: "#FFFFFF",
-  },
-
-  cell: {
-    padding: "14px 12px",
-    borderBottom: "1px solid #E5EFEC",
-    fontSize: 13,
-    verticalAlign: "top",
-    lineHeight: 1.6,
-  },
-
-  departmentGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-    gap: 17,
-  },
-
-  departmentCard: {
-    background: "#F3F8F7",
-    border: "1px solid #D7E9E5",
-    borderRadius: 12,
-    padding: 19,
-    borderLeft: "4px solid #20C7B7",
-  },
-
-  departmentTitle: {
-    margin: "0 0 12px",
-    color: "#164E52",
-    fontSize: 16,
-    fontWeight: 700,
-  },
-
-  doctorList: {
-    margin: 0,
-    paddingLeft: 20,
-    color: "#496663",
-    lineHeight: 2,
-    fontSize: 14,
-  },
-
-  handoffGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))",
-    gap: 18,
-  },
-
-  handoffCard: {
-    border: "1px solid #D7E9E5",
-    borderRadius: 12,
-    padding: 19,
-    background: "#F8FBFA",
-    overflowWrap: "anywhere",
-    lineHeight: 1.65,
-  },
-
-  handoffHeader: {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 10,
-    marginBottom: 15,
-    paddingBottom: 12,
-    borderBottom: "1px solid #D7E9E5",
-    color: "#164E52",
-  },
-
-  infoBox: {
-    background: "#E7F5F2",
-    border: "1px solid #CDE8E2",
-    borderRadius: 9,
-    padding: 14,
-    marginTop: 13,
-    fontSize: 13,
-    color: "#183B3B",
-    lineHeight: 1.7,
-  },
-
-  pre: {
-    whiteSpace: "pre-wrap",
-    overflowWrap: "anywhere",
-    fontFamily: "inherit",
-    fontSize: 13,
-    color: "#496663",
-    lineHeight: 1.7,
-  },
-
-  smallText: {
-    fontSize: 12,
-    color: "#647C7A",
-    marginTop: 12,
-  },
-
-  description: {
-    color: "#647C7A",
-    fontSize: 13,
-    lineHeight: 1.7,
-  },
-
-  footer: {
-    textAlign: "center",
-    color: "#647C7A",
-    fontSize: 12,
-    padding: "22px 0 10px",
-    borderTop: "1px solid #D7E9E5",
-    marginTop: 28,
-  },
-};
-export default App;
+export default SupervisorDashboard;

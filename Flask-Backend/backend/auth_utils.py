@@ -15,9 +15,13 @@ def is_valid_internal_key():
 
 
 def get_serializer():
-    secret = os.getenv("AUTH_SECRET_KEY")
+    secret = (os.getenv("AUTH_SECRET_KEY") or "").strip()
     if not secret:
         raise RuntimeError("AUTH_SECRET_KEY is not configured.")
+    if os.getenv("FLASK_ENV", "").lower() == "production" and len(secret) < 24:
+        raise RuntimeError(
+            "AUTH_SECRET_KEY must be at least 24 characters in production."
+        )
     return URLSafeTimedSerializer(secret, salt="mediconnect-auth-v1")
 
 

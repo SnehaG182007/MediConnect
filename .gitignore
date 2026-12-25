@@ -1,49 +1,54 @@
-﻿# Secrets and environment files
+﻿# Environment variables & secrets (NEVER commit real secrets)
 .env
 .env.*
+!.env.example
 **/.env
 **/.env.*
-!.env.example
 !**/.env.example
 
-# Python
+# Dependencies
+node_modules/
+**/node_modules/
+.venv/
+venv/
 **/.venv/
 **/venv/
+__pycache__/
 **/__pycache__/
 *.pyc
 
-# Node dependencies
-**/node_modules/
-
-# Build output
+# Build artifacts
+dist/
 **/dist/
-**/dist-ssr/
+build/
+**/build/
+dist-ssr/
 
-# Local databases
+# Local databases & sensitive data
 *.db
+*.db-journal
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 
-# Secret backups
-*.backup*
+# Local backup & review files
+*.backup
+*.backup-*
 *.bak
+*-backup.js
+*.backup.js
+backend_review.txt
 
-# Logs and local files
+# Logs & OS/Editor files
+logs/
 *.log
-*.local
-
-# IDE and OS files
+npm-debug.log*
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+*.local
 
-# Development backup files - do not publish
-*.backup
-*.backup-*
-*.otp-backup
-*.staff-backup
-*.patient-backup
-*.profile-backup
-*-backup.js
-*-backup.jsx
+# Never upload development backup files
+**/*backup*

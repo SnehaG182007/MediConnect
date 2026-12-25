@@ -145,7 +145,7 @@ def run():
     check("Duplicate conversation",
           client.post("/api/conversations", json={
               "session_id": "evaluation-session-001"
-          }), 400)
+          }), 409)
 
     check("Get conversations",
           client.get("/api/conversations"), 200)
@@ -372,6 +372,161 @@ def run():
 
     check("Get notifications",
           client.get("/api/notifications"), 200)
+
+    # 12. AUTH, RBAC, BOOKING SAFETY, ISOLATION & CARE JOURNEY TESTS
+    import auth_database
+    from werkzeug.security import generate_password_hash
+    os.environ.setdefault("AUTH_SECRET_KEY", "test-secret-key-for-ci-only-123456")
+    auth_database.initialize_auth_database()
+
+    # Register patient A via demo OTP
+    otp_a = client.post("/api/auth/send-demo-otp", json={"phone": "9876543210"})
+    check("Send demo OTP patient A", otp_a, 200)
+    reg_a = client.post("/api/auth/register-patient", json={
+        "name": "Patient Alpha",
+        "phone": "9876543210",
+        "age": 30,
+        "username": "patient_alpha",
+        "password": "StrongPassword123!",
+        "otp": (otp_a.get_json() or {}).get("demo_otp", "")
+    })
+    check("Register patient A account", reg_a, 201)
+    token_a = (reg_a.get_json() or {}).get("token", "")
+    headers_a = {"Authorization": f"Bearer {token_a}"}
+
+    # Register patient B via demo OTP
+    otp_b = client.post("/api/auth/send-demo-otp", json={"phone": "9876543211"})
+    check("Send demo OTP patient B", otp_b, 200)
+    reg_b = client.post("/api/auth/register-patient", json={
+        "name": "Patient Beta",
+        "phone": "9876543211",
+        "age": 25,
+        "username": "patient_beta",
+        "password": "StrongPassword123!",
+        "otp": (otp_b.get_json() or {}).get("demo_otp", "")
+    })
+    check("Register patient B account", reg_b, 201)
+    token_b = (reg_b.get_json() or {}).get("token", "")
+    headers_b = {"Authorization": f"Bearer {token_b}"}
+
+    # Unauthorized & role boundary checks
+    check("Patient appointments without token -> 401",
+          client.get("/api/patient/appointments"), 401)
+    check("Patient cannot access staff dashboard -> 403",
+          client.get("/api/staff/dashboard", headers=headers_a), 403)
+    check("Patient cannot access supervisor staff list -> 403",
+          client.get("/api/supervisor/staff", headers=headers_a), 403)
+    check("Patient auth/me succeeds",
+          client.get("/api/auth/me", headers=headers_a), 200)
+
+    # Book appointment via authenticated patient endpoint (today for check-in test too)
+    book_date = date.today().isoformat()
+    book_a = client.post("/api/patient/appointments", headers=headers_a, json={
+        "department": "Cardiology",
+        "doctor_name": "Dr. Sharma",
+        "appointment_date": book_date,
+        "appointment_time": "09:00 AM"
+    })
+    check("Patient A books slot", book_a, 201)
+    appt_a_id = (book_a.get_json() or {}).get("appointment_id")
+
+    # Double-booking prevention (same doctor, date, time)
+    double_book = client.post("/api/patient/appointments", headers=headers_b, json={
+        "department": "Cardiology",
+        "doctor_name": "Dr. Sharma",
+        "appointment_date": book_date,
+        "appointment_time": "09:00 AM"
+    })
+    check("Prevent double-booking same slot -> 409", double_book, 409)
+
+    # Verify availability excludes booked slot
+    avail_after = client.get("/api/availability", query_string={
+        "department": "Cardiology",
+        "doctor_name": "Dr. Sharma",
+        "appointment_date": book_date
+    })
+    avail_json = avail_after.get_json() or {}
+    if "09:00 AM" not in avail_json.get("available_slots", []) and "09:00 AM" in avail_json.get("booked_slots", []):
+        passed += 1
+        print("PASS: Booked slot excluded from available_slots")
+    else:
+        failed += 1
+        print("FAIL: Booked slot still showing as available:", avail_json)
+
+    # Patient data isolation: Patient B cannot cancel or reschedule Patient A's appointment
+    check("Patient B cannot cancel Patient A appointment -> 404",
+          client.put(f"/api/patient/appointments/{appt_a_id}/cancel", headers=headers_b, json={}), 404)
+    check("Patient B cannot reschedule Patient A appointment -> 404",
+          client.put(f"/api/patient/appointments/{appt_a_id}/reschedule", headers=headers_b, json={
+              "appointment_date": future_date,
+              "appointment_time": "10:00 AM"
+          }), 404)
+
+    # Patient A can reschedule own appointment to available slot
+    resched_a = client.put(f"/api/patient/appointments/{appt_a_id}/reschedule", headers=headers_a, json={
+        "appointment_date": book_date,
+        "appointment_time": "09:30 AM"
+    })
+    check("Patient A reschedules own appointment", resched_a, 200)
+
+    # Create staff account directly in test DB to test check-in -> journey update
+    conn = database.get_db_connection()
+    conn.execute(
+        """
+        INSERT INTO users (username, password_hash, role, display_name, department, active)
+        VALUES (?, ?, 'staff', 'Test Nurse', 'Cardiology', 1)
+        """,
+        ("cardio_staff", generate_password_hash("StaffPassword123!"))
+    )
+    conn.commit()
+    conn.close()
+
+    staff_login = client.post("/api/auth/login", json={
+        "username": "cardio_staff",
+        "password": "StaffPassword123!"
+    })
+    check("Staff login succeeds", staff_login, 200)
+    staff_headers = {"Authorization": f"Bearer {(staff_login.get_json() or {}).get('token', '')}"}
+
+    checkin = client.post("/api/staff/check-in", headers=staff_headers, json={
+        "appointment_id": appt_a_id
+    })
+    check("Staff check-in appointment", checkin, 201)
+    queue_a_id = (checkin.get_json() or {}).get("queue_id")
+
+    check("Duplicate check-in prevented -> 409",
+          client.post("/api/staff/check-in", headers=staff_headers, json={"appointment_id": appt_a_id}), 409)
+
+    check("Staff completes visit in queue",
+          client.put(f"/api/staff/queue/{queue_a_id}/status", headers=staff_headers, json={"status": "Completed"}), 200)
+
+    # Patient A care journey reflects booking, reschedule, check-in, and completion
+    journey_a = client.get("/api/patient/journey", headers=headers_a)
+    check("Patient A fetches own care journey", journey_a, 200)
+    j_entries = (journey_a.get_json() or {}).get("journey_entries", [])
+    stages = {entry.get("stage") for entry in j_entries}
+    if {"Appointment", "Check-in", "Completed"}.issubset(stages):
+        passed += 1
+        print("PASS: Care journey records Appointment, Check-in, and Completed")
+    else:
+        failed += 1
+        print("FAIL: Missing expected care journey stages:", stages)
+
+    # Patient A cannot cancel a completed appointment
+    check("Cannot cancel completed appointment -> 400",
+          client.put(f"/api/patient/appointments/{appt_a_id}/cancel", headers=headers_a, json={}), 400)
+
+    # Patient B books and cancels own appointment cleanly
+    book_b = client.post("/api/patient/appointments", headers=headers_b, json={
+        "department": "Cardiology",
+        "doctor_name": "Dr. Sharma",
+        "appointment_date": future_date,
+        "appointment_time": "10:00 AM"
+    })
+    check("Patient B books own slot", book_b, 201)
+    appt_b_id = (book_b.get_json() or {}).get("appointment_id")
+    check("Patient B cancels own appointment",
+          client.put(f"/api/patient/appointments/{appt_b_id}/cancel", headers=headers_b, json={}), 200)
 
     # FINAL SUMMARY
     print("\n========== EVALUATION SUMMARY ==========")

@@ -1,5 +1,6 @@
 
 from flask import Blueprint, request, jsonify
+from auth_utils import internal_or_roles_required
 from database import get_db_connection, log_action
 import re
 
@@ -25,6 +26,7 @@ URGENT_PHRASES = [
 
 
 @detection_bp.route("/api/safety/check", methods=["POST"])
+@internal_or_roles_required("supervisor", "staff")
 def check_safety():
 
     data = request.get_json(silent=True) or {}

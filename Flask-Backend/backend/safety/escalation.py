@@ -151,6 +151,7 @@ def create_escalation():
     "/api/escalations/ai-detected",
     methods=["POST"]
 )
+@internal_or_roles_required("supervisor", "staff")
 def ai_detected_escalation():
 
     data = request.get_json(silent=True) or {}

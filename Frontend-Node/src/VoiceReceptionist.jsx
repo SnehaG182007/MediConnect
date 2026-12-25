@@ -46,13 +46,18 @@ function VoiceReceptionist({
   const [isThinking, setIsThinking] = useState(false);
   const [voiceError, setVoiceError] = useState("");
   const [typedText, setTypedText] = useState("");
-  const [speechSupported, setSpeechSupported] = useState(true);
+  const [speechSupported] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      Boolean(window.SpeechRecognition || window.webkitSpeechRecognition)
+  );
   const [ttsMuted, setTtsMuted] = useState(false);
   const [lastConfirmedAction, setLastConfirmedAction] = useState(null);
 
+  const userDisplayName = user?.display_name || "";
   const getWelcomeMessage = useCallback(
     (lang) => {
-      const name = user?.display_name ? ` ${user.display_name.split(" ")[0]}` : "";
+      const name = userDisplayName ? ` ${userDisplayName.split(" ")[0]}` : "";
       if (lang === "Kannada") {
         return `ನಮಸ್ಕಾರ${name}! MediConnect AI ಗೆ ಸ್ವಾಗತ. ಅಪಾಯಿಂಟ್‌ಮೆಂಟ್ ಬುಕ್ ಮಾಡಲು, ಪರಿಶೀಲಿಸಲು, ಬದಲಾಯಿಸಲು ಅಥವಾ ರದ್ದುಪಡಿಸಲು ನಾನು ಸಹಾಯ ಮಾಡುತ್ತೇನೆ. ಈಗ ಮಾತನಾಡಿ ಅಥವಾ ಟೈಪ್ ಮಾಡಿ.`;
       }
@@ -61,7 +66,7 @@ function VoiceReceptionist({
       }
       return `Hello${name}! Welcome to MediConnect AI. I can help you book, check, reschedule, or cancel appointments, and answer hospital questions. Speak naturally or type below.`;
     },
-    [user?.display_name]
+    [userDisplayName]
   );
 
   const [statusMessage, setStatusMessage] = useState(
@@ -85,6 +90,7 @@ function VoiceReceptionist({
   const requestIdRef = useRef(0);
   const speechQueueRef = useRef([]);
   const speakingRef = useRef(false);
+  const speakNextRef = useRef(null);
   const languageRef = useRef(selectedLanguage);
   const sessionIdRef = useRef(createSessionId());
   const chatEndRef = useRef(null);
@@ -151,7 +157,7 @@ function VoiceReceptionist({
     utterance.volume = 1;
 
     const voices = window.speechSynthesis.getVoices();
-    let matchingVoice = null;
+    let matchingVoice;
 
     if (speechLanguage === "hi-IN") {
       matchingVoice =
@@ -190,7 +196,7 @@ function VoiceReceptionist({
       if (!mountedRef.current) return;
 
       if (speechQueueRef.current.length > 0) {
-        speakNext();
+        speakNextRef.current?.();
       } else {
         setIsSpeaking(false);
         setStatusMessage(
@@ -215,12 +221,16 @@ function VoiceReceptionist({
       );
 
       if (speechQueueRef.current.length > 0) {
-        speakNext();
+        speakNextRef.current?.();
       }
     };
 
     window.speechSynthesis.speak(utterance);
   }, []);
+
+  useEffect(() => {
+    speakNextRef.current = speakNext;
+  }, [speakNext]);
 
   const speakReply = useCallback(
     (text) => {
@@ -498,11 +508,6 @@ function VoiceReceptionist({
       window.SpeechRecognition || window.webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      setSpeechSupported(false);
-      setVoiceError(
-        "Voice input is not supported in this browser (try Chrome or Edge). You can type your questions below."
-      );
-      setStatusMessage("Typing mode ready — voice input unavailable.");
       return () => {
         mountedRef.current = false;
       };

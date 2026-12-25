@@ -67,9 +67,10 @@ async function flaskRequest(endpoint, options = {}) {
   const timeout = setTimeout(() => controller.abort(), 15000);
 
   try {
-    const internalHeaders = INTERNAL_API_KEY
-      ? { 'X-Internal-Key': INTERNAL_API_KEY }
-      : {};
+    const internalHeaders =
+      options.includeInternalKey !== false && INTERNAL_API_KEY
+        ? { 'X-Internal-Key': INTERNAL_API_KEY }
+        : {};
 
     const response = await fetch(
       `${FLASK_API_BASE_URL}${endpoint}`,
@@ -282,6 +283,7 @@ app.use('/api/hospital', async (req, res) => {
 
     const options = {
       method: req.method,
+      includeInternalKey: false,
       headers: {
         ...(req.headers.authorization
           ? { Authorization: req.headers.authorization }
@@ -539,19 +541,6 @@ function extractPatientId(data) {
 }
 
 // DATE AND TIME HELPERS
-const TIME_SLOTS = [
-  '09:00 AM',
-  '09:30 AM',
-  '10:00 AM',
-  '10:30 AM',
-  '11:00 AM',
-  '11:30 AM',
-  '02:00 PM',
-  '02:30 PM',
-  '03:00 PM',
-  '03:30 PM',
-];
-
 function normalizeTime(value) {
   if (!value) return null;
 
