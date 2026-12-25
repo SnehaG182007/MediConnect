@@ -8,6 +8,11 @@ from flask import Flask, jsonify, request
 
 from database import initialize_database
 from auth_database import initialize_auth_database
+
+# Ensure core tables exist before route modules run table-level migrations
+initialize_database()
+initialize_auth_database()
+
 from routes.auth import auth_bp
 
 from routes.patients import patients_bp
@@ -33,7 +38,11 @@ ALLOWED_CORS_ORIGINS = {
     origin.strip().rstrip("/")
     for origin in _cors_env.split(",")
     if origin.strip()
-} | {"http://localhost:5173", "http://127.0.0.1:5173"}
+} | {
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "https://mediconnect-web-cghs.onrender.com",
+}
 
 
 @app.after_request
@@ -50,10 +59,6 @@ def apply_cors_headers(response):
         )
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
-
-
-initialize_database()
-initialize_auth_database()
 
 
 # REGISTER ALL ROUTES
