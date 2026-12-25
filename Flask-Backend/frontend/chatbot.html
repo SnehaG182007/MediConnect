@@ -1,0 +1,263 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>MediConnect AI Receptionist</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #f4f8fc;
+            color: #183153;
+        }
+
+        header {
+            background: #087eaa;
+            color: white;
+            text-align: center;
+            padding: 25px;
+        }
+
+        header h1 {
+            margin: 0 0 10px;
+        }
+
+        .chat-container {
+            max-width: 650px;
+            margin: 40px auto;
+            padding: 25px;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 3px 15px #ccc;
+        }
+
+        #messages {
+            height: 380px;
+            overflow-y: auto;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            margin-bottom: 15px;
+        }
+
+        .message {
+            padding: 12px;
+            margin: 10px 0;
+            border-radius: 8px;
+            line-height: 1.5;
+            overflow-wrap: anywhere;
+        }
+
+        .user {
+            background: #dff3ff;
+            text-align: right;
+        }
+
+        .bot {
+            background: #e8f5e9;
+        }
+
+        .input-area {
+            display: flex;
+            gap: 8px;
+        }
+
+        input {
+            flex: 1;
+            min-width: 0;
+            padding: 13px;
+            border: 1px solid #aaa;
+            border-radius: 6px;
+            font-size: 15px;
+        }
+
+        button {
+            padding: 13px 22px;
+            border: none;
+            border-radius: 6px;
+            background: #087eaa;
+            color: white;
+            cursor: pointer;
+            font-size: 15px;
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .back {
+            display: inline-block;
+            margin-top: 20px;
+            color: #087eaa;
+            text-decoration: none;
+        }
+
+        @media(max-width: 600px) {
+            .chat-container {
+                margin: 15px;
+                padding: 15px;
+            }
+
+            .input-area {
+                flex-direction: column;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<header>
+    <h1>MediConnect AI Receptionist</h1>
+    <p>Your Hospital Help Assistant</p>
+</header>
+
+<div class="chat-container">
+
+    <div id="messages" aria-live="polite">
+        <div class="message bot">
+            <b>AI Receptionist:</b>
+            Welcome to MediConnect AI!
+            How may I help you today?
+        </div>
+    </div>
+
+    <div class="input-area">
+
+        <input
+            type="text"
+            id="userInput"
+            placeholder="Type your hospital enquiry..."
+            aria-label="Your message"
+        >
+
+        <button id="sendButton" onclick="sendMessage()">
+            Send
+        </button>
+
+    </div>
+
+    <a href="/" class="back">← Back to Home</a>
+
+</div>
+
+<script>
+
+async function sendMessage() {
+
+    const input = document.getElementById("userInput");
+    const button = document.getElementById("sendButton");
+    const messages = document.getElementById("messages");
+
+    const message = input.value.trim();
+
+    if (message === "") {
+        return;
+    }
+
+    // Display user message
+    const userMessage = document.createElement("div");
+    userMessage.className = "message user";
+
+    const userLabel = document.createElement("b");
+    userLabel.textContent = "You: ";
+
+    userMessage.appendChild(userLabel);
+    userMessage.appendChild(document.createTextNode(message));
+
+    messages.appendChild(userMessage);
+
+    input.value = "";
+    button.disabled = true;
+    button.textContent = "Sending...";
+
+    // Temporary loading message
+    const loading = document.createElement("div");
+    loading.className = "message bot";
+    loading.textContent = "AI Receptionist is typing...";
+    messages.appendChild(loading);
+
+    messages.scrollTop = messages.scrollHeight;
+
+    try {
+
+        // Send message to Flask backend
+        const response = await fetch("/api/chat", {
+
+            method: "POST",
+
+            headers: {
+                "Content-Type": "application/json"
+            },
+
+            body: JSON.stringify({
+                message: message
+            })
+
+        });
+
+        if (!response.ok) {
+            throw new Error("Server returned an error.");
+        }
+
+        const data = await response.json();
+
+        // Remove loading message
+        loading.remove();
+
+        // Display AI response safely
+        const botMessage = document.createElement("div");
+        botMessage.className = "message bot";
+
+        const botLabel = document.createElement("b");
+        botLabel.textContent = "AI Receptionist: ";
+
+        botMessage.appendChild(botLabel);
+        botMessage.appendChild(
+            document.createTextNode(data.reply || "Sorry, no reply was received.")
+        );
+
+        messages.appendChild(botMessage);
+
+    } catch (error) {
+
+        loading.textContent =
+            "Sorry, I couldn't connect to the server. Please try again.";
+
+        console.error("Chat error:", error);
+
+    } finally {
+
+        button.disabled = false;
+        button.textContent = "Send";
+
+        input.focus();
+        messages.scrollTop = messages.scrollHeight;
+
+    }
+
+}
+
+// Press Enter to send
+document.getElementById("userInput").addEventListener(
+    "keydown",
+    function(event) {
+        if (event.key === "Enter") {
+            sendMessage();
+        }
+    }
+);
+
+</script>
+
+</body>
+</html>

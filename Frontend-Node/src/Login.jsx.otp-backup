@@ -1,0 +1,379 @@
+
+import { useState } from "react";
+import "./Login.css";
+
+function Login({ onLogin }) {
+  const [role, setRole] = useState("patient");
+  const [showRegister, setShowRegister] = useState(false);
+
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+
+  const [inviteCode, setInviteCode] = useState("");
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [age, setAge] = useState("");
+
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const handleLogin = async (event) => {
+    event.preventDefault();
+    setError("");
+
+    if (!username.trim() || !password) {
+      setError("Enter your username and password.");
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      const response = await fetch("/api/hospital/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          username: username.trim(),
+          password,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || "Login failed.");
+      }
+
+      if (data.user.role !== role) {
+        throw new Error(
+          "This account belongs to the " +
+          data.user.role +
+          " role. Select the correct role."
+        );
+      }
+
+      onLogin(data);
+    } catch (err) {
+      setError(err.message || "Unable to connect to the server.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRegister = async (event) => {
+    event.preventDefault();
+    setError("");
+
+    if (!inviteCode.trim() || !username.trim() || !password) {
+      setError("Enter your invitation code, username and password.");
+      return;
+    }
+
+    if (password.length < 12) {
+      setError("Password must contain at least 12 characters.");
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      const response = await fetch(
+        "/api/hospital/auth/register-patient",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            invite_code: inviteCode.trim(),
+            username: username.trim(),
+            password,
+            name: name.trim(),
+            phone: phone.trim(),
+            age: age === "" ? null : Number(age),
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(
+          data.error || "Patient registration failed."
+        );
+      }
+
+      onLogin(data);
+    } catch (err) {
+      setError(
+        err.message || "Unable to connect to the server."
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const openRegistration = () => {
+    setRole("patient");
+    setShowRegister(true);
+    setError("");
+  };
+
+  const openLogin = () => {
+    setShowRegister(false);
+    setError("");
+    setPassword("");
+  };
+
+  return (
+    <div className="login-page">
+      <div className="login-brand">
+        <div className="login-logo">✚</div>
+
+        <h1>
+          MediConnect <span>AI</span>
+        </h1>
+
+        <p>
+          Intelligent Hospital Receptionist
+          <br />
+          One platform. Connected healthcare.
+        </p>
+
+        <div className="login-features">
+          <div>✓ Secure access to hospital services</div>
+          <div>✓ Smart appointment management</div>
+          <div>✓ Connected patient care</div>
+        </div>
+      </div>
+
+      <div className="login-card">
+        <div className="login-card-heading">
+          <span className="login-tag">
+            {showRegister ? "PATIENT REGISTRATION" : "WELCOME BACK"}
+          </span>
+
+          <h2>
+            {showRegister
+              ? "Create patient account"
+              : "Sign in to your account"}
+          </h2>
+
+          <p>
+            {showRegister
+              ? "Enter your hospital invitation details."
+              : "Choose your account type to continue."}
+          </p>
+        </div>
+
+        {!showRegister && (
+          <div className="role-options">
+            {[
+              { id: "patient", icon: "♙", label: "Patient" },
+              { id: "staff", icon: "⚕", label: "Doctor / Staff" },
+              { id: "supervisor", icon: "▦", label: "Supervisor" },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={
+                  role === item.id
+                    ? "role-option selected"
+                    : "role-option"
+                }
+                onClick={() => {
+                  setRole(item.id);
+                  setError("");
+                }}
+              >
+                <span>{item.icon}</span>
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {showRegister ? (
+          <form onSubmit={handleRegister}>
+            <label htmlFor="inviteCode">
+              Hospital invitation code
+            </label>
+            <input
+              id="inviteCode"
+              type="text"
+              placeholder="Enter your invitation code"
+              value={inviteCode}
+              onChange={(event) =>
+                setInviteCode(event.target.value)
+              }
+              required
+            />
+
+            <label htmlFor="patientName">
+              Patient name
+              <span className="optional-label">
+                (new patients only)
+              </span>
+            </label>
+            <input
+              id="patientName"
+              type="text"
+              placeholder="Enter patient name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              maxLength={100}
+            />
+
+            <label htmlFor="patientPhone">
+              Phone number
+              <span className="optional-label">
+                (new patients only)
+              </span>
+            </label>
+            <input
+              id="patientPhone"
+              type="tel"
+              placeholder="Enter phone number"
+              value={phone}
+              onChange={(event) => setPhone(event.target.value)}
+              maxLength={15}
+            />
+
+            <label htmlFor="patientAge">
+              Age
+              <span className="optional-label">(optional)</span>
+            </label>
+            <input
+              id="patientAge"
+              type="number"
+              placeholder="Enter age"
+              min="0"
+              max="120"
+              value={age}
+              onChange={(event) => setAge(event.target.value)}
+            />
+
+            <label htmlFor="registerUsername">
+              Choose username
+            </label>
+            <input
+              id="registerUsername"
+              type="text"
+              placeholder="Create username"
+              autoComplete="username"
+              minLength={3}
+              maxLength={40}
+              value={username}
+              onChange={(event) =>
+                setUsername(event.target.value)
+              }
+              required
+            />
+
+            <label htmlFor="registerPassword">
+              Create password
+            </label>
+            <input
+              id="registerPassword"
+              type="password"
+              placeholder="Minimum 12 characters"
+              autoComplete="new-password"
+              minLength={12}
+              value={password}
+              onChange={(event) =>
+                setPassword(event.target.value)
+              }
+              required
+            />
+
+            {error && (
+              <div className="login-error" role="alert">
+                {error}
+              </div>
+            )}
+
+            <button
+              className="login-submit"
+              type="submit"
+              disabled={loading}
+            >
+              {loading
+                ? "Creating account..."
+                : "Create Patient Account →"}
+            </button>
+
+            <button
+              className="login-back"
+              type="button"
+              onClick={openLogin}
+            >
+              Back to Sign In
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleLogin}>
+            <label htmlFor="username">Username</label>
+            <input
+              id="username"
+              type="text"
+              placeholder="Enter your username"
+              autoComplete="username"
+              value={username}
+              onChange={(event) =>
+                setUsername(event.target.value)
+              }
+            />
+
+            <label htmlFor="password">Password</label>
+            <input
+              id="password"
+              type="password"
+              placeholder="Enter your password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) =>
+                setPassword(event.target.value)
+              }
+            />
+
+            {error && (
+              <div className="login-error" role="alert">
+                {error}
+              </div>
+            )}
+
+            <button
+              className="login-submit"
+              type="submit"
+              disabled={loading}
+            >
+              {loading ? "Signing in..." : "Sign In →"}
+            </button>
+
+            {role === "patient" && (
+              <button
+                className="login-register-link"
+                type="button"
+                onClick={openRegistration}
+              >
+                New patient? Create an account
+              </button>
+            )}
+          </form>
+        )}
+
+        <p className="login-security">
+          🔒 Secure and protected hospital access
+        </p>
+      </div>
+
+      <div className="login-footer">
+        © 2026 MediConnect AI. All rights reserved.
+      </div>
+    </div>
+  );
+}
+
+export default Login;
