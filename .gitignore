@@ -37,3 +37,13 @@
 .idea/
 .DS_Store
 Thumbs.db
+
+# Development backup files - do not publish
+*.backup
+*.backup-*
+*.otp-backup
+*.staff-backup
+*.patient-backup
+*.profile-backup
+*-backup.js
+*-backup.jsx
