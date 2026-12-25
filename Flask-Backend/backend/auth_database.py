@@ -1,4 +1,7 @@
-﻿
+import os
+
+from werkzeug.security import generate_password_hash
+
 from database import get_db_connection
 
 
@@ -47,6 +50,8 @@ def initialize_auth_database():
             ON patient_registration_invites(patient_id)
         """)
 
+        reset_password(connection)
+
         connection.commit()
         print("Authentication database initialized.")
 
@@ -56,3 +61,43 @@ def initialize_auth_database():
 
     finally:
         connection.close()
+
+
+def reset_password(connection):
+    password = os.getenv("RESET_PASSWORD")
+    role = os.getenv("RESET_ROLE", "supervisor")
+    username = os.getenv("RESET_USERNAME", "").strip()
+
+    if not password:
+        return
+    if role not in ("staff", "supervisor") or len(password) < 12:
+        print("RESET: check role and use a 12+ character password", flush=True)
+        return
+
+    rows = connection.execute(
+        "SELECT id, username FROM users WHERE role = ?", (role,)
+    ).fetchall()
+    print("RESET: existing usernames:", [r[1] for r in rows], flush=True)
+
+    if username:
+        matches = [r for r in rows if r[1] == username]
+    else:
+        matches = rows if len(rows) == 1 else []
+
+    if matches:
+        connection.execute(
+            "UPDATE users SET password_hash = ?, active = 1 WHERE id = ?",
+            (generate_password_hash(password), matches[0][0]),
+        )
+        print("RESET: password changed for", matches[0][1], flush=True)
+    elif not rows and role == "supervisor":
+        name = username or "supervisor"
+        connection.execute(
+            "INSERT INTO users (username, password_hash, role, "
+            "display_name, active) VALUES (?, ?, 'supervisor', ?, 1)",
+            (name, generate_password_hash(password), name),
+        )
+        print("RESET: created supervisor", name, flush=True)
+    else:
+        print("RESET: nothing changed, set RESET_USERNAME", flush=True)﻿
+        
